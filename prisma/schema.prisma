@@ -1,0 +1,82 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum LeadStatus {
+  PENDING
+  CONTACTED
+  DISCARDED
+}
+
+model Property {
+  id               String   @id @default(uuid()) @db.Uuid
+  title            String
+  address          String
+  city             String
+  postal_code      String
+  description      String   @db.Text
+  common_amenities String[]
+  photos           String[]
+  house_rules      String   @db.Text
+  created_at       DateTime @default(now())
+
+  rooms Room[]
+  leads Lead[]
+
+  @@map("properties")
+}
+
+model Room {
+  id            String   @id @default(uuid()) @db.Uuid
+  property_id   String   @db.Uuid
+  name          String
+  description   String   @db.Text
+  monthly_price Decimal  @db.Decimal(10, 2)
+  size_sqm      Int
+  features      String[]
+  is_available  Boolean  @default(true)
+  photos        String[]
+  created_at    DateTime @default(now())
+
+  property Property @relation(fields: [property_id], references: [id], onDelete: Cascade)
+  leads   Lead[]
+
+  @@index([property_id])
+  @@index([is_available])
+  @@map("rooms")
+}
+
+model Lead {
+  id                   String      @id @default(uuid()) @db.Uuid
+  room_id              String      @db.Uuid
+  property_id          String      @db.Uuid
+  full_name            String
+  email                String
+  phone                String
+  desired_move_in_date DateTime     @db.Date
+  message              String?     @db.Text
+  status               LeadStatus  @default(PENDING)
+  created_at           DateTime    @default(now())
+
+  room     Room     @relation(fields: [room_id], references: [id], onDelete: Restrict)
+  property Property @relation(fields: [property_id], references: [id], onDelete: Restrict)
+
+  @@index([room_id])
+  @@index([property_id])
+  @@index([status])
+  @@map("leads")
+}
+
+model AdminUser {
+  id            String   @id @default(uuid()) @db.Uuid
+  email         String   @unique
+  password_hash String
+  created_at    DateTime @default(now())
+
+  @@map("admin_users")
+}

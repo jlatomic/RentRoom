@@ -1,0 +1,51 @@
+[Unit]
+Description=Pisos - habitaciones en alquiler (Next.js)
+Documentation=file:/var/www/room-rental/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=roomrental
+Group=roomrental
+WorkingDirectory=/var/www/room-rental
+EnvironmentFile=/var/www/room-rental/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3005
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0027
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=room-rental
+
+# Hardening basico.
+# ReadWritePaths: Next.js escribe la cache de imagenes en .next/cache y
+# revalida la home (ISR) en .next/server.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/room-rental/.next/cache /var/www/room-rental/.next/server
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+# Solo loopback: Caddy es el unico punto de entrada y PostgreSQL escucha en localhost
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,54 @@
+# FRAGMENTO PARA /etc/caddy/Caddyfile DEL SERVIDOR 192.168.0.200
+#
+# NO sustituyas el Caddyfile: anade estas dos piezas al existente.
+# Estado actual del servidor (comprobado 2026-12-12):
+#   - Caddy v2.11.9 con el modulo tls.get_certificate.tailscale.
+#   - Un unico sitio ":80 { file_server }" de ejemplo.
+#   - Tailscale activo con HTTPS habilitado; esta maquina se llama
+#     picaderos-akoya-p5206-f-c015.tailf47365.ts.net
+#
+# Tras editarlo:
+#   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+
+# ---------------------------------------------------------------------------
+# 1) Opcion global. Debe ir al principio del archivo, ANTES del primer
+#    bloque de sitio, y solo puede existir una vez. Si ya la tienes, no la duplies.
+# ---------------------------------------------------------------------------
+{
+	tailscale
+}
+
+# ---------------------------------------------------------------------------
+# 2) Bloque de sitio de la aplicacion.
+#    Tailscale solo emite certificados para el nombre de la propia maquina,
+#    por eso se usa ese hostname y no "habitaciones.<tailnet>.ts.net".
+#    Con el hostname completo ts.net, Caddy obtiene y renueva el TLS solo.
+#    No hace falta "tailscale serve".
+# ---------------------------------------------------------------------------
+picaderos-akoya-p5206-f-c015.tailf47365.ts.net {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3005
+}
+
+# ---------------------------------------------------------------------------
+# 3) Sitio de ejemplo que ya estaba en el servidor. Se deja tal cual.
+# ---------------------------------------------------------------------------
+:80 {
+	root * /usr/share/caddy
+	file_server
+}
+
+# ---------------------------------------------------------------------------
+# Plantilla para futuras aplicaciones en este servidor. Todas comparten el
+# mismo hostname; distinguelas por ruta o por subdominio propio.
+#
+#   picaderos-akoya-p5206-f-c015.tailf47365.ts.net {
+#       handle_path /otra-app/* {
+#           reverse_proxy 127.0.0.1:<puerto-libre>
+#       }
+#   }
+#
+# Puertos ya ocupados: 22, 80, 443 (Caddy), 2019 (administracion de Caddy),
+# 5432 (PostgreSQL), 631 (impresion). Antes de elegir puerto:
+#   ss -tlnp
+# ---------------------------------------------------------------------------

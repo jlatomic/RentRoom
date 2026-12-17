@@ -1,0 +1,82 @@
+export const LEAD_STATUSES = ["PENDING", "CONTACTED", "DISCARDED"] as const;
+
+export type LeadStatus = (typeof LEAD_STATUSES)[number];
+
+export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
+  PENDING: "Pendiente",
+  CONTACTED: "Contactada",
+  DISCARDED: "Descartada",
+};
+
+export type AuthUser = {
+  id: string;
+  email: string;
+};
+
+export type PropertySummary = {
+  id: string;
+  title: string;
+  city: string;
+  cover_photo: string | null;
+  total_rooms: number;
+  available_rooms: number;
+};
+
+export type RoomView = {
+  id: string;
+  name: string;
+  description: string;
+  monthly_price: number;
+  size_sqm: number;
+  features: string[];
+  is_available: boolean;
+  photos: string[];
+};
+
+export type PropertyDetail = PropertySummary & {
+  address: string;
+  postal_code: string;
+  description: string;
+  common_amenities: string[];
+  house_rules: string;
+  photos: string[];
+  rooms: RoomView[];
+};
+
+export type AdminStats = {
+  total_properties: number;
+  total_rooms: number;
+  available_rooms: number;
+  unavailable_rooms: number;
+  pending_leads: number;
+  contacted_leads: number;
+  discarded_leads: number;
+};
+
+export type AdminRoom = {
+  id: string;
+  name: string;
+  monthly_price: number;
+  size_sqm: number;
+  is_available: boolean;
+};
+
+export type AdminPropertyRooms = {
+  id: string;
+  title: string;
+  city: string;
+  rooms: AdminRoom[];
+};
+
+export type AdminLead = {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  desired_move_in_date: string;
+  message: string | null;
+  status: LeadStatus;
+  created_at: string;
+  room_name: string;
+  property_title: string;
+};

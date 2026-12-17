@@ -1,0 +1,97 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+let sessionToken: string | null = null;
+
+export function setSessionToken(token: string | null): void {
+  sessionToken = token;
+}
+
+export function authorizationHeaders(): Record<string, string> {
+  return sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly fields: Record<string, string>;
+
+  constructor(status: number, message: string, fields: Record<string, string> = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fields = fields;
+  }
+}
+
+type ApiBody = { error?: string; fields?: Record<string, string> };
+
+type FetchOptions = {
+  method?: "GET" | "POST" | "PATCH";
+  body?: unknown;
+};
+
+export async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", ...authorizationHeaders() };
+  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+
+  const response = await fetch(path, {
+    method: options.method ?? "GET",
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  if (response.status === 401) {
+    window.location.replace("/admin/login");
+    throw new ApiError(401, "Sesión caducada. Vuelve a iniciar sesión.");
+  }
+
+  const payload = (await response.json().catch(() => null)) as (T & ApiBody) | null;
+
+  if (!response.ok) {
+    throw new ApiError(response.status, payload?.error ?? "Error inesperado.", payload?.fields ?? {});
+  }
+
+  return payload as T;
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "Error inesperado.";
+}
+
+type AsyncState<T> = {
+  data: T | null;
+  error: string | null;
+  loading: boolean;
+};
+
+export function useApi<T>(path: string) {
+  const [state, setState] = useState<AsyncState<T>>({ data: null, error: null, loading: true });
+  const [requestId, setRequestId] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+
+    apiFetch<T>(path).then(
+      (data) => {
+        if (active) setState({ data, error: null, loading: false });
+      },
+      (error: unknown) => {
+        if (active) setState({ data: null, error: errorMessage(error), loading: false });
+      },
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [path, requestId]);
+
+  const reload = useCallback(() => {
+    setState((current) => ({ ...current, loading: true, error: null }));
+    setRequestId((current) => current + 1);
+  }, []);
+
+  return { ...state, reload };
+}
