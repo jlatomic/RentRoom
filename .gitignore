@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /out/
+/.npm/
 
 # production
 /build
@@ -52,5 +53,4 @@ next-env.d.ts
 
 # Fichero de información sensible
 sensibledata.md
-
 

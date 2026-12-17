@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { inputAria, inputClasses } from "@/components/ui/styles";
 import { formatPrice } from "@/lib/format";
+import { withBasePath } from "@/lib/site";
 import { today, validateLeadForm, type FieldErrors, type LeadFormValues } from "@/lib/validation";
 
 const EMPTY_VALUES: LeadFormValues = {
@@ -86,7 +87,7 @@ export function RequestInfoDialog({ roomId, roomName, propertyTitle, price }: Re
     setSubmitError("");
 
     try {
-      const response = await fetch("/api/leads", {
+      const response = await fetch(withBasePath("/api/leads"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...result.data, room_id: roomId }),

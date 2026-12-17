@@ -1,30 +1,46 @@
-# Deploy de Pisos
+# Despliegue de Pisos
 
-Guía práctica para desplegar la aplicación en el servidor Ubuntu 24 (192.168.0.200) y publicarla por Tailscale.
+Guía práctica para desplegar la aplicación en el servidor Ubuntu 24 (192.168.0.200) y publicarla por Tailscale con **NGINX** como proxy inverso.
 
-Front y back son el mismo proceso: es una sola aplicación Next.js que sirve las páginas, la API y el panel en `127.0.0.1:3005`. Se arranca y se para con systemd, no a mano.
+Front, back y panel son el mismo proceso: una sola aplicación Next.js que sirve las páginas, la API y el panel en `127.0.0.1:3005`, bajo el `basePath` `/pisos`. Se arranca y se para con systemd, no a mano. NGINX termina TLS y reenvía `/pisos` a Next.js. PostgreSQL es la instancia nativa del servidor. No se usa Docker ni PM2.
+
+```
+dispositivo de la tailnet
+        │ HTTPS (443)
+        ▼
+      NGINX  ── proxy inverso ──►  Next.js en 127.0.0.1:3005 (systemd)
+        │                              │
+   certificado Tailscale               ▼
+   (/etc/ssl/tailscale)          PostgreSQL local (5432)
+```
 
 ## Resumen del servidor
 
 | Elemento | Estado |
 | --- | --- |
-| Sistema | Ubuntu 24.04.5 |
-| Node.js | v20.20.2 en `/usr/bin/node` (ya instalado) |
-| PostgreSQL | 18.7 en `localhost:5432` |
-| Base de datos | Ya creada: rol `roomrental_user` y base `roomrental`. Las tablas se crean en el despliegue. |
-| Caddy | v2.11.9 con módulo de Tailscale. Caddyfile de fábrica (solo `:80`). |
-| Tailscale | Activo con HTTPS. Nombre: `picaderos-akoya-p5206-f-c015.tailf47365.ts.net` |
+| Sistema | Ubuntu 24.04 |
+| Node.js | 20.19 o superior en `/usr/bin/node` (se ha usado 20.20) |
+| PostgreSQL | Activo en `localhost:5432` |
+| Base de datos | Rol `roomrental_user` y base `roomrental` (el script los crea si faltan) |
+| NGINX | Instalado y gestionado por systemd |
+| Tailscale | Activo con MagicDNS y HTTPS habilitados |
+| Nombre Tailscale | `picaderos-akoya-p5206-f-c015.tailf47365.ts.net` |
 | Puerto de la app | 3005 (libre) |
+| WordPress de staging | Publicado en la raíz `/` por NGINX; se conserva |
+| Pisos | Se publica en `/pisos`, con el mismo hostname y certificado |
 
 ## Qué hay que tener a mano
 
 - La URL del repositorio git del proyecto.
 - El archivo `.env.server` de tu copia local (no está en git). Contiene la contraseña de la base de datos, el `JWT_SECRET` y la contraseña inicial del administrador.
 - Acceso por SSH al servidor con un usuario que pueda hacer `sudo`.
+- Tailscale conectado en el servidor y HTTPS habilitado en la tailnet (consola de Tailscale: DNS → HTTPS Certificates).
+- Los puertos 80 y 443 libres o ya en manos de NGINX. Si Caddy u otro proxy los ocupa, desactívalo antes.
+- Si ya hay un `server` de NGINX para el hostname (como el WordPress de staging), se le añade un `include` con los `location` de `/pisos`; no se sustituye ese sitio.
 
 ## Paso 1: subir el código a un repositorio
 
-El proyecto todavía no está en git. Desde la carpeta del proyecto:
+Si el proyecto aún no está en git, desde la carpeta del proyecto:
 
 ```bash
 git init
@@ -34,34 +50,48 @@ git remote add origin <URL-DEL-REPO>
 git push -u origin main
 ```
 
-Comprueba antes que `.env` y `.env.server` no se suben; están excluidos en `.gitignore`.
+Comprueba antes que `.env`, `.env.server` y `sensibledata.md` no se suben; están excluidos en `.gitignore`.
 
 ## Paso 2: desplegar en el servidor
 
-Entra por SSH y ejecuta:
+Entra por SSH y coloca el repositorio y el `.env`:
 
 ```bash
+scp .env.server picaderos@192.168.0.200:/tmp/env.server
 ssh picaderos@192.168.0.200
 ```
 
-Clona el código y coloca el `.env` antes de lanzar el script. Sube `.env.server` desde tu equipo (por ejemplo con `scp .env.server picaderos@192.168.0.200:/tmp/env.server`) y luego:
-
 ```bash
 sudo git clone <URL-DEL-REPO> /var/www/room-rental
-sudo cp /tmp/env.server /var/www/room-rental/.env && sudo chmod 600 /var/www/room-rental/.env && rm /tmp/env.server
-sudo bash /var/www/room-rental/deploy/setup.sh <URL-DEL-REPO>
+sudo cp /tmp/env.server /var/www/room-rental/.env
+sudo chmod 600 /var/www/room-rental/.env
+rm /tmp/env.server
+sudo bash /var/www/room-rental/deploy/setup.sh
 ```
+
+`setup.sh` acepta opcionalmente la URL del repositorio (`sudo bash deploy/setup.sh <URL>`), pero solo la necesita si `/var/www/room-rental` todavía no es un repositorio git. Si ya está clonado, detecta `.git` y actualiza con `git pull --ff-only`.
 
 `setup.sh` hace todo esto y se puede repetir sin peligro:
 
 1. Crea el usuario del sistema `roomrental`, sin shell ni privilegios.
-2. Deja la base de datos como está (solo sincroniza la contraseña del rol con la de `.env`).
-3. Instala dependencias con `npm ci`.
-4. Crea las tablas (`prisma migrate deploy`) y carga los datos (`prisma db seed`).
-5. Compila la aplicación (`npm run build`).
-6. Instala y arranca el servicio `room-rental`.
+2. Clona el repositorio o actualiza el existente.
+3. Prepara `/var/www/room-rental/.env`: si no existe, lo crea con contraseñas aleatorias; si existe, lo respeta y comprueba que `JWT_SECRET` tenga al menos 32 caracteres.
+4. Crea el rol y la base de datos de PostgreSQL si no existen y sincroniza la contraseña del rol con la de `DATABASE_URL`. El rol se crea sin `CREATEDB`.
+5. Instala dependencias con `npm ci`.
+6. Genera el cliente de Prisma con `npx prisma generate` (imprescindible en una instalación limpia: `lib/generated` no está en git y `prisma migrate deploy` no lo genera).
+7. Aplica migraciones con `npx prisma migrate deploy`.
+8. Carga los datos iniciales con `npx prisma db seed`.
+9. Compila la aplicación con `npm run build`.
+10. Instala y arranca el servicio `room-rental` y comprueba que `http://127.0.0.1:3005/pisos` responde.
+11. Obtiene el nombre Tailscale y reutiliza el certificado TLS `/etc/ssl/tailscale/<hostname>.crt` y `.key` si es válido; si no, lo solicita con `tailscale cert`. En este servidor el certificado existente es válido hasta marzo de 2027 y es el mismo que usa WordPress.
+12. Instala `/etc/nginx/snippets/room-rental-locations.conf`. Si ya existe un `server` 443 para el hostname, le inserta el `include` (con copia de seguridad e idempotencia); si no, crea `/etc/nginx/sites-available/room-rental.conf`. Valida con `nginx -t` y recarga NGINX.
+13. Instala y activa el timer diario `room-rental-cert.timer` para renovar el certificado.
 
-Al terminar verás el estado del servicio y `Aplicacion activa en http://127.0.0.1:3005`.
+Al terminar verás la URL pública y dónde consultar la contraseña inicial del administrador:
+
+```bash
+sudo grep '^ADMIN_PASSWORD=' /var/www/room-rental/.env
+```
 
 ### Despliegue manual (lo mismo, paso a paso)
 
@@ -70,50 +100,112 @@ sudo useradd --system --home-dir /var/www/room-rental --shell /usr/sbin/nologin 
 sudo git clone <URL-DEL-REPO> /var/www/room-rental
 # coloca .env como en el paso anterior
 sudo chown -R roomrental:roomrental /var/www/room-rental && sudo chmod 600 /var/www/room-rental/.env
+sudo mkdir -p /var/cache/room-rental/npm && sudo chown -R roomrental:roomrental /var/cache/room-rental
 
 cd /var/www/room-rental
-sudo -u roomrental -H npm ci
-sudo -u roomrental -H npx prisma migrate deploy
-sudo -u roomrental -H npx prisma db seed
-sudo -u roomrental -H npm run build
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npm ci
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma generate
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma migrate deploy
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma db seed
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npm run build
+sudo install -d -o roomrental -g roomrental -m 750 /var/www/room-rental/.next/cache /var/www/room-rental/.next/server
 
 sudo install -m 644 deploy/room-rental.service /etc/systemd/system/room-rental.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now room-rental
 ```
 
-`npm ci` va completo, sin `--omit=dev`: el build y el seed se ejecutan en el servidor.
+La base de datos también se puede crear a mano (el script lo hace por ti):
 
-## Paso 3: publicar con Caddy y Tailscale
+```bash
+sudo -u postgres psql
+```
 
-Edita `/etc/caddy/Caddyfile`:
+```sql
+CREATE ROLE roomrental_user LOGIN PASSWORD 'una-contraseña-larga';
+CREATE DATABASE roomrental OWNER roomrental_user ENCODING 'UTF8' TEMPLATE template0;
+```
 
-1. Añade esto al principio del archivo, antes del primer bloque de sitio (solo una vez en todo el archivo):
+En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `prisma migrate dev`).
 
-   ```
-   {
-   	tailscale
-   }
-   ```
+## Paso 3: publicar con NGINX y Tailscale
 
-2. Añade esto al final:
+`setup.sh` ya deja NGINX configurado y convive con el WordPress de staging de la raíz. Si quieres hacerlo a mano:
 
-   ```
-   picaderos-akoya-p5206-f-c015.tailf47365.ts.net {
-   	encode zstd gzip
-   	reverse_proxy 127.0.0.1:3005
-   }
-   ```
-
-3. Deja el bloque `:80` que ya existe. Valida y recarga:
+1. El certificado existente suele servir. Comprueba que es válido para el hostname:
 
    ```bash
-   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+   sudo openssl x509 -noout -subject -dates \
+     -in /etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.crt
    ```
 
-El contenido exacto está en `deploy/Caddyfile.example`. Caddy obtiene el certificado TLS solo; no hace falta `tailscale serve`.
+   Si no existe o está caducado, genéralo con `tailscale cert`:
 
-Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net` desde un dispositivo conectado a Tailscale.
+   ```bash
+   sudo install -d -m 700 /etc/ssl/tailscale
+   sudo tailscale cert \
+     --cert-file /etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.crt \
+     --key-file /etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.key \
+     picaderos-akoya-p5206-f-c015.tailf47365.ts.net
+   sudo chmod 644 /etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.crt
+   sudo chmod 600 /etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.key
+   ```
+
+   El nombre debe ser el de la propia máquina (`tailscale status`). Tailscale solo emite certificados para el nombre de la máquina, no para nombres inventados.
+
+2. Instala los `location` de `/pisos`:
+
+   ```bash
+   sudo install -d -m 755 /etc/nginx/snippets
+   sudo sed 's/__APP_PORT__/3005/g' deploy/nginx-locations.conf.template \
+     | sudo tee /etc/nginx/snippets/room-rental-locations.conf >/dev/null
+   ```
+
+   El contenido está en `deploy/nginx-locations.conf.example`. Solo reenvía a `http://127.0.0.1:3005` las rutas `/pisos` y `/pisos/...`, conservando el prefijo. Además de `Host` y `X-Forwarded-Proto`, sobrescribe `X-Real-IP` y `X-Forwarded-For` con `$remote_addr`: la aplicación usa esa IP para limitar intentos de login y no debe confiar en la cabecera que mande el cliente.
+
+3. Incluye el snippet en el `server` HTTPS del hostname. En este servidor el `server` existente es `/etc/nginx/sites-available/wordpress-staging.conf`; añade dentro de su bloque `server` de 443, por ejemplo antes de `location /`:
+
+   ```nginx
+   include /etc/nginx/snippets/room-rental-locations.conf;
+   ```
+
+   `setup.sh` hace esta inserción automáticamente con `deploy/nginx-include.mjs` (deja copia de seguridad y restaura si `nginx -t` falla). `^~` en `location ^~ /pisos/` evita que la regex de PHP de WordPress capture rutas de la aplicación.
+
+   Si no existiera ningún `server` para el hostname, crea uno propio:
+
+   ```bash
+   sudo sed \
+     -e 's|__TAILSCALE_HOSTNAME__|picaderos-akoya-p5206-f-c015.tailf47365.ts.net|g' \
+     -e 's|__TLS_CERT__|/etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.crt|g' \
+     -e 's|__TLS_KEY__|/etc/ssl/tailscale/picaderos-akoya-p5206-f-c015.tailf47365.ts.net.key|g' \
+     deploy/nginx-server.conf.template \
+     | sudo tee /etc/nginx/sites-available/room-rental.conf >/dev/null
+   sudo ln -sfn /etc/nginx/sites-available/room-rental.conf /etc/nginx/sites-enabled/room-rental.conf
+   ```
+
+4. Valida y recarga:
+
+   ```bash
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+   El resto de sitios de NGINX y las rutas de WordPress no se tocan.
+
+5. Instala la renovación automática del certificado:
+
+   ```bash
+   sudo install -m 755 deploy/room-rental-cert.sh /usr/local/sbin/room-rental-cert
+   sudo install -m 644 deploy/room-rental-cert.service /etc/systemd/system/room-rental-cert.service
+   sudo install -m 644 deploy/room-rental-cert.timer /etc/systemd/system/room-rental-cert.timer
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now room-rental-cert.timer
+   ```
+
+   El timer comprueba cada día el certificado; si le quedan menos de 30 días, lo renueva con `tailscale cert` y recarga NGINX. Al usar la misma ruta de certificado, también mantiene al día el TLS de WordPress.
+
+Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging sigue en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/`.
+
+> Tailscale solo emite certificados para el nombre de la propia máquina. Para futuras aplicaciones en este servidor se comparte el hostname y se separan por ruta en NGINX (por ejemplo, un `location /otra-app/` que apunte a otro puerto local).
 
 ## Arrancar, parar y reiniciar
 
@@ -127,13 +219,13 @@ sudo systemctl start room-rental       # arrancar
 sudo systemctl disable room-rental     # que no arranque con el servidor
 ```
 
-El servicio arranca solo con el servidor y se reinicia solo si falla. Ejecuta:
+El servicio arranca solo con el servidor y se reinicia si falla. Ejecuta:
 
 ```
 /usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3005
 ```
 
-La app escucha solo en `127.0.0.1`; no se puede abrir por IP, solo a través de Caddy.
+La app escucha solo en `127.0.0.1`; no se puede abrir por IP, solo a través de NGINX (y NGINX solo es alcanzable por el nombre de la tailnet).
 
 ## Ver los logs
 
@@ -141,17 +233,18 @@ La app escucha solo en `127.0.0.1`; no se puede abrir por IP, solo a través de 
 journalctl -u room-rental -f          # en vivo
 journalctl -u room-rental -n 100      # últimas 100 líneas
 journalctl -u room-rental --since today
-journalctl -u caddy -n 50             # si el problema es de Caddy o del certificado
+sudo journalctl -u nginx -n 50        # si el problema es de NGINX o del certificado
+sudo journalctl -u room-rental-cert -n 50
 ```
 
 ## Probar el back
 
-Hazlo desde el servidor, conectado por SSH. Todos los comandos van contra `127.0.0.1:3005`.
+Hazlo desde el servidor, conectado por SSH. Los comandos van contra `127.0.0.1:3005`.
 
 ### 1. El proceso responde
 
 ```bash
-curl -I http://127.0.0.1:3005/                 # HTTP/1.1 200 OK
+curl -I http://127.0.0.1:3005/pisos            # HTTP/1.1 200 OK
 ss -tlnp | grep 3005                           # debe escuchar solo en 127.0.0.1:3005
 ```
 
@@ -159,29 +252,31 @@ ss -tlnp | grep 3005                           # debe escuchar solo en 127.0.0.1
 
 ```bash
 # Debe dar 401: la API de administración está protegida
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3005/api/admin/stats
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3005/pisos/api/admin/stats
 
 # Las páginas del panel redirigen al login (307)
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3005/admin/dashboard
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3005/pisos/admin/dashboard
 ```
 
 ### 3. Login y rutas protegidas
 
+La cookie de sesión lleva `Secure` (es lo correcto en producción) y curl por `http://127.0.0.1` no la reenviará. Para probar en local usa el token `Bearer` que devuelve el login:
+
 ```bash
 # Cambia la contraseña por la de ADMIN_PASSWORD de /var/www/room-rental/.env
-curl -s -c /tmp/cookies.txt -X POST http://127.0.0.1:3005/api/auth/login \
+LOGIN=$(curl -s -X POST http://127.0.0.1:3005/pisos/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@example.com","password":"LA-CONTRASEÑA"}'
+  -d '{"email":"admin@example.com","password":"LA-CONTRASEÑA"}')
+
+TOKEN=$(printf '%s' "$LOGIN" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).token||"")}catch{process.exit(1)}})')
 ```
 
-Devuelve `{"token":"...","user":{...}}` y guarda la cookie en `/tmp/cookies.txt`. Con ella:
+El login debe devolver `{"token":"...","user":{...}}`. Con el token:
 
 ```bash
-curl -s -b /tmp/cookies.txt http://127.0.0.1:3005/api/admin/stats      # métricas
-curl -s -b /tmp/cookies.txt http://127.0.0.1:3005/api/admin/rooms      # habitaciones por piso
-curl -s -b /tmp/cookies.txt http://127.0.0.1:3005/api/admin/leads      # solicitudes
-
-rm /tmp/cookies.txt
+curl -s http://127.0.0.1:3005/pisos/api/admin/stats -H "Authorization: Bearer $TOKEN"   # métricas
+curl -s http://127.0.0.1:3005/pisos/api/admin/rooms -H "Authorization: Bearer $TOKEN"   # habitaciones por piso
+curl -s http://127.0.0.1:3005/pisos/api/admin/leads -H "Authorization: Bearer $TOKEN"   # solicitudes
 ```
 
 `stats` debe devolver 4 pisos y 21 habitaciones:
@@ -193,17 +288,19 @@ rm /tmp/cookies.txt
 ### 4. Escribir datos
 
 ```bash
-# Id de una habitación disponible (cógelo de /api/admin/rooms)
+# Id de una habitación disponible (cógelo de /pisos/api/admin/rooms)
 ROOM=<uuid-de-una-habitacion-disponible>
 
 # Marcarla como no disponible y volver a dejarla disponible
-curl -s -b /tmp/cookies.txt -X PATCH http://127.0.0.1:3005/api/rooms/$ROOM/availability \
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/rooms/$ROOM/availability \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"is_available":false}'
-curl -s -b /tmp/cookies.txt -X PATCH http://127.0.0.1:3005/api/rooms/$ROOM/availability \
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/rooms/$ROOM/availability \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"is_available":true}'
 
-# Enviar una solicitud de prueba (la verás en /admin/leads)
-curl -s -X POST http://127.0.0.1:3005/api/leads \
+# Enviar una solicitud de prueba (la verás en /pisos/admin/leads)
+curl -s -X POST http://127.0.0.1:3005/pisos/api/leads \
   -H 'Content-Type: application/json' \
   -d "{\"room_id\":\"$ROOM\",\"full_name\":\"Prueba deploy\",\"email\":\"prueba@example.com\",\"phone\":\"600123456\",\"desired_move_in_date\":\"2027-02-01\"}"
 ```
@@ -214,26 +311,37 @@ El último comando debe devolver `201` con `{"id":"...","status":"PENDING"}`.
 
 | Petición | Respuesta correcta |
 | --- | --- |
-| `POST /api/leads` con un campo vacío | `400` con un mensaje por campo |
-| `POST /api/leads` a una habitación no disponible | `409` |
-| `PATCH /api/leads/<id>/status` con `{"status":"BORRADO"}` | `400` |
+| `POST /pisos/api/leads` con un campo vacío | `400` con un mensaje por campo |
+| `POST /pisos/api/leads` a una habitación no disponible | `409` |
+| `PATCH /pisos/api/leads/<id>/status` con `{"status":"BORRADO"}` | `400` |
 | Cualquier ruta de administración sin cookie ni token | `401` |
 | Login con contraseña incorrecta | `401` (tras 8 fallos, `429` durante 10 minutos) |
 
 Ejemplo:
 
 ```bash
-curl -s -X POST http://127.0.0.1:3005/api/leads -H 'Content-Type: application/json' -d '{"room_id":"x"}'
+curl -s -X POST http://127.0.0.1:3005/pisos/api/leads -H 'Content-Type: application/json' -d '{"room_id":"x"}'
 ```
 
 La lista completa de endpoints está en `docs/API.md`.
 
+### 6. Probar NGINX desde el servidor
+
+```bash
+sudo nginx -t
+curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
+curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/
+```
+
+El primer `curl` debe responder 200 con la aplicación; el segundo debe seguir respondiendo el WordPress de staging. Si fallan con un error de certificado, comprueba que estás en la tailnet y que el nombre coincide con el de `tailscale status`.
+
 ## Probar el front
 
-1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles.
+1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/` sigue mostrando WordPress.
 2. Entra en un piso y pulsa **Solicitar información** en una habitación disponible; rellena el formulario. Tiene que aparecer «Hemos recibido tu solicitud. Nos pondremos en contacto contigo pronto.»
-3. Abre `/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**.
+3. Abre `/pisos/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**.
 4. En **Habitaciones**, cambia un interruptor y recarga la home: el contador se actualiza.
+5. Recarga el panel después de iniciar sesión para comprobar que la cookie mantiene la sesión.
 
 Para probar desde fuera de la tailnet, que no va a poder llegar, usa un túnel SSH desde tu equipo:
 
@@ -241,15 +349,15 @@ Para probar desde fuera de la tailnet, que no va a poder llegar, usa un túnel S
 ssh -L 3005:127.0.0.1:3005 picaderos@192.168.0.200
 ```
 
-Luego abre `http://localhost:3005`. El panel de administración no funcionará por este túnel: su cookie exige HTTPS y ahí solo está disponible por Tailscale.
+Luego abre `http://localhost:3005/pisos`. El panel de administración no funcionará por este túnel: su cookie exige HTTPS y ahí solo está disponible por Tailscale.
 
 ## Actualizar a una versión nueva
 
 ```bash
-sudo bash /var/www/room-rental/deploy/setup.sh <URL-DEL-REPO>
+sudo bash /var/www/room-rental/deploy/setup.sh
 ```
 
-El script descarga el último código, instala dependencias, aplica migraciones, ejecuta el seed y recompila. Luego reinicia el servicio.
+El script descarga el último código, instala dependencias, genera el cliente de Prisma, aplica migraciones, ejecuta el seed y recompila. Luego reinicia el servicio y recarga NGINX.
 
 El seed se puede ejecutar sin peligro: no borra solicitudes y no cambia la disponibilidad que ya hayas marcado en el panel.
 
@@ -267,6 +375,12 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`.
 Las solicitudes están en PostgreSQL:
 
 ```bash
+sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
+```
+
+Copia completa:
+
+```bash
 sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
 ```
 
@@ -280,5 +394,7 @@ El resto de los datos (pisos, habitaciones, fotos) está en el código, así que
 | El build falla con «can't reach database» | `DATABASE_URL` en `.env` y `systemctl status postgresql` |
 | Error `EROFS` en el journal | Añadir la ruta indicada a `ReadWritePaths` en `room-rental.service` y `systemctl daemon-reload` |
 | El panel devuelve «No autorizado» siempre | `JWT_SECRET` en `.env` (mínimo 32 caracteres) y reiniciar el servicio |
-| El navegador no abre el nombre `ts.net` | Que el dispositivo esté conectado a Tailscale, y `journalctl -u caddy -n 50` |
-| `caddy validate` falla | Que `{ tailscale }` esté al principio del archivo y solo una vez |
+| El navegador no abre el nombre `ts.net` | Que el dispositivo esté conectado a Tailscale, `sudo nginx -t` y `sudo journalctl -u nginx -n 50` |
+| `nginx -t` falla | Revisa el error que muestra; `setup.sh` restaura la configuración anterior si la nueva no valida |
+| Prisma dice que falta el cliente | Ejecuta `npm run db:generate` como `roomrental`; el script ya lo hace |
+| El certificado no se renueva | `sudo journalctl -u room-rental-cert -n 50`; comprueba que Tailscale esté conectado y HTTPS habilitado en la tailnet |

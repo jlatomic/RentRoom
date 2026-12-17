@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const BASE_PATH = "/pisos";
+
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
@@ -8,6 +10,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  basePath: BASE_PATH,
   poweredByHeader: false,
   images: {
     formats: ["image/webp"],

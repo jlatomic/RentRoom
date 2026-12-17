@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 
 import { PhotoIcon } from "@/components/ui/icons";
+import { withBasePath } from "@/lib/site";
 
 type GalleryProps = {
   photos: string[];
@@ -29,20 +30,21 @@ export function Gallery({ photos, altPrefix, sizes, priority = false }: GalleryP
 
   const index = Math.min(selected, photos.length - 1);
   const current = photos[index];
+  const currentSrc = withBasePath(current);
 
   return (
     <div className="flex flex-col gap-2">
       <div className="relative aspect-[3/2] w-full overflow-hidden rounded-2xl bg-slate-100">
         <a
           key={current}
-          href={current}
+          href={currentSrc}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`Abrir la foto ${index + 1} de ${photos.length} en una pestaña nueva`}
           className="block size-full"
         >
           <Image
-            src={current}
+            src={currentSrc}
             alt={`${altPrefix}: foto ${index + 1} de ${photos.length}`}
             fill
             sizes={sizes}
@@ -67,7 +69,7 @@ export function Gallery({ photos, altPrefix, sizes, priority = false }: GalleryP
                   isActive ? "ring-brand-600" : "ring-transparent hover:ring-slate-400",
                 ].join(" ")}
               >
-                <Image src={photo} alt="" fill sizes="64px" className="object-cover" />
+                <Image src={withBasePath(photo)} alt="" fill sizes="64px" className="object-cover" />
               </button>
             );
           })}

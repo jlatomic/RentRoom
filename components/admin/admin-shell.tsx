@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
 import { authorizationHeaders, setSessionToken } from "@/lib/admin-api";
+import { withBasePath } from "@/lib/site";
 
 const links = [
   { href: "/admin/dashboard", label: "Dashboard" },
@@ -20,7 +21,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   async function handleLogout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/logout", {
+      await fetch(withBasePath("/api/auth/logout"), {
         method: "POST",
         credentials: "same-origin",
         headers: authorizationHeaders(),

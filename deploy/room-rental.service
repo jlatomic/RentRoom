@@ -11,6 +11,7 @@ Group=roomrental
 WorkingDirectory=/var/www/room-rental
 EnvironmentFile=/var/www/room-rental/.env
 Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
 ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3005
 Restart=on-failure
 RestartSec=3
@@ -43,7 +44,7 @@ LockPersonality=true
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 SystemCallArchitectures=native
-# Solo loopback: Caddy es el unico punto de entrada y PostgreSQL escucha en localhost
+# Solo loopback: NGINX es el unico punto de entrada y PostgreSQL escucha en localhost
 IPAddressAllow=localhost
 IPAddressDeny=any
 

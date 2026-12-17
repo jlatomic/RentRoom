@@ -1,0 +1,26 @@
+server {
+    listen 80;
+    server_name __TAILSCALE_HOSTNAME__;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name __TAILSCALE_HOSTNAME__;
+
+    ssl_certificate __TLS_CERT__;
+    ssl_certificate_key __TLS_KEY__;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:roomrental_ssl:10m;
+    ssl_session_timeout 1d;
+
+    access_log /var/log/nginx/room-rental.access.log;
+    error_log /var/log/nginx/room-rental.error.log;
+
+    location = / {
+        return 302 /pisos;
+    }
+
+    include /etc/nginx/snippets/room-rental-locations.conf;
+}

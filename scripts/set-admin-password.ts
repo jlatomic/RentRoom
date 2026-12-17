@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { hash } from "bcryptjs";
 
 import { PrismaClient } from "../lib/generated/prisma/client";
+import { prismaPgOptions } from "../lib/prisma-options";
 
 const BCRYPT_ROUNDS = 12;
 const MIN_PASSWORD_LENGTH = 12;
@@ -35,7 +36,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl() }) });
+  const connectionString = databaseUrl();
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString }, prismaPgOptions(connectionString)),
+  });
 
   try {
     const result = await prisma.adminUser.updateMany({

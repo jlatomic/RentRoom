@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { hash } from "bcryptjs";
 
 import { Prisma, PrismaClient } from "../lib/generated/prisma/client";
+import { prismaPgOptions } from "../lib/prisma-options";
 import { PROPERTIES } from "./seed-data";
 
 type Db = Prisma.TransactionClient;
@@ -70,7 +71,10 @@ async function seedCatalog(db: Db): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl() }) });
+  const connectionString = databaseUrl();
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString }, prismaPgOptions(connectionString)),
+  });
 
   try {
     await prisma.$transaction(async (transaction) => {

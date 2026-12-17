@@ -1,23 +1,25 @@
 # API de Pisos
 
+La aplicación Next.js se publica bajo el `basePath` **`/pisos`**. Todas las rutas de este documento incluyen ese prefijo. En local la base es `http://localhost:3000/pisos`; en producción, `https://<nombre-tailscale>/pisos`.
+
 Todas las rutas devuelven y aceptan JSON. Los nombres de los campos coinciden con los del modelo de datos (`prisma/schema.prisma`).
 
 ## Autenticación
 
 | Ruta | Método | Acceso | Descripción |
 | --- | --- | --- | --- |
-| `/api/auth/login` | POST | Público | Valida email y contraseña contra `AdminUser` (bcrypt) y crea la sesión. |
-| `/api/auth/logout` | POST | Público | Borra la cookie de sesión. |
-| `/api/auth/me` | GET | Administrador | Devuelve el usuario de la sesión actual. |
+| `/pisos/api/auth/login` | POST | Público | Valida email y contraseña contra `AdminUser` (bcrypt) y crea la sesión. |
+| `/pisos/api/auth/logout` | POST | Público | Borra la cookie de sesión. |
+| `/pisos/api/auth/me` | GET | Administrador | Devuelve el usuario de la sesión actual. |
 
 ### Cómo funciona la sesión
 
-- `POST /api/auth/login` firma un JWT (HS256, `JWT_SECRET`, caduca a las 8 horas) y lo devuelve de dos formas: en una cookie `admin_session` (`HttpOnly`, `Secure` en producción, `SameSite=Strict`) y en el cuerpo de la respuesta (`token`).
+- `POST /pisos/api/auth/login` firma un JWT (HS256, `JWT_SECRET`, caduca a las 8 horas) y lo devuelve de dos formas: en una cookie `admin_session` (`HttpOnly`, `Secure` en producción, `SameSite=Strict`) y en el cuerpo de la respuesta (`token`).
 - Las rutas protegidas aceptan el token en la cabecera `Authorization: Bearer <token>` o, como alternativa, en la cookie. La cookie es HttpOnly, así que el JavaScript del navegador no puede leerla: el panel usa la cabecera `Bearer` justo después de iniciar sesión y la cookie en el resto de peticiones del mismo origen.
-- Las páginas de `/admin/**` se protegen además con `proxy.ts` (el middleware de Next.js 16), que valida el JWT en cada petición y redirige a `/admin/login` si es inválido o ha caducado.
-- Tras 8 intentos fallidos desde la misma IP, el login devuelve `429` durante 10 minutos.
+- Las páginas de `/pisos/admin/**` se protegen además con `proxy.ts` (el middleware de Next.js 16), que valida el JWT en cada petición y redirige a `/pisos/admin/login` si es inválido o ha caducado.
+- Tras 8 intentos fallidos desde la misma IP, el login devuelve `429` durante 10 minutos. La IP se toma de `X-Real-IP` (la fija NGINX).
 
-### POST /api/auth/login
+### POST /pisos/api/auth/login
 
 Petición:
 
@@ -35,7 +37,7 @@ Errores: `400` (campos inválidos, con `fields`), `401` (credenciales incorrecta
 
 ## Zona pública
 
-### POST /api/leads
+### POST /pisos/api/leads
 
 Crea una solicitud (`Lead`) con estado `PENDING` para una habitación disponible.
 
@@ -75,15 +77,15 @@ Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email vá
 
 | Ruta | Método | Descripción |
 | --- | --- | --- |
-| `/api/admin/stats` | GET | Métricas del dashboard. |
-| `/api/admin/rooms` | GET | Habitaciones agrupadas por piso. |
-| `/api/admin/leads` | GET | Solicitudes, la más reciente primero. |
-| `/api/rooms/[id]/availability` | PATCH | Marca o desmarca la disponibilidad de una habitación. |
-| `/api/leads/[id]/status` | PATCH | Cambia el estado de una solicitud. |
+| `/pisos/api/admin/stats` | GET | Métricas del dashboard. |
+| `/pisos/api/admin/rooms` | GET | Habitaciones agrupadas por piso. |
+| `/pisos/api/admin/leads` | GET | Solicitudes, la más reciente primero. |
+| `/pisos/api/rooms/[id]/availability` | PATCH | Marca o desmarca la disponibilidad de una habitación. |
+| `/pisos/api/leads/[id]/status` | PATCH | Cambia el estado de una solicitud. |
 
 Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión." }` si el token falta, es inválido o ha caducado.
 
-### GET /api/admin/stats
+### GET /pisos/api/admin/stats
 
 ```json
 {
@@ -97,7 +99,7 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
 }
 ```
 
-### GET /api/admin/rooms
+### GET /pisos/api/admin/rooms
 
 ```json
 [
@@ -112,7 +114,7 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
 ]
 ```
 
-### GET /api/admin/leads
+### GET /pisos/api/admin/leads
 
 ```json
 [
@@ -131,7 +133,7 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
 ]
 ```
 
-### PATCH /api/rooms/[id]/availability
+### PATCH /pisos/api/rooms/[id]/availability
 
 Petición: `{ "is_available": false }`
 Respuesta `200`: `{ "id": "uuid", "is_available": false }`
@@ -139,7 +141,7 @@ Errores: `400` (falta `is_available` o no es booleano), `404` (habitación no en
 
 Tras guardar, se revalida la caché de la página de inicio para que el contador de habitaciones disponibles se actualice al instante (además de la revalidación automática cada 60 segundos).
 
-### PATCH /api/leads/[id]/status
+### PATCH /pisos/api/leads/[id]/status
 
 Petición: `{ "status": "CONTACTED" }` (valores: `PENDING`, `CONTACTED`, `DISCARDED`)
 Respuesta `200`: `{ "id": "uuid", "status": "CONTACTED" }`
@@ -148,20 +150,29 @@ Errores: `400` (estado inválido), `404` (solicitud no encontrada).
 ## Ejemplos con curl
 
 ```bash
-# Iniciar sesión y guardar la cookie
-curl -i -c cookies.txt -X POST http://127.0.0.1:3005/api/auth/login \
+# Iniciar sesión y obtener el token
+curl -s -X POST http://127.0.0.1:3005/pisos/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@example.com","password":"tu-contraseña"}'
 
-# Métricas con la cabecera Bearer
-curl http://127.0.0.1:3005/api/admin/stats -H "Authorization: Bearer $TOKEN"
+# Guardar el token en TOKEN (necesita node)
+TOKEN=$(curl -s -X POST http://127.0.0.1:3005/pisos/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"tu-contraseña"}' \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).token||"")})')
 
-# Marcar una habitación como no disponible (con la cookie)
-curl -b cookies.txt -X PATCH http://127.0.0.1:3005/api/rooms/<uuid>/availability \
+# Métricas con la cabecera Bearer
+curl -s http://127.0.0.1:3005/pisos/api/admin/stats -H "Authorization: Bearer $TOKEN"
+
+# Marcar una habitación como no disponible
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/rooms/<uuid>/availability \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"is_available":false}'
 
 # Enviar una solicitud
-curl -X POST http://127.0.0.1:3005/api/leads \
+curl -s -X POST http://127.0.0.1:3005/pisos/api/leads \
   -H 'Content-Type: application/json' \
   -d '{"room_id":"<uuid>","full_name":"Ana García","email":"ana@example.com","phone":"600123456","desired_move_in_date":"2027-01-15"}'
 ```
+
+> La cookie de sesión es `Secure` en producción. Contra `http://127.0.0.1:3005` conviene usar el token `Bearer`; la cookie se envía sola cuando la aplicación se abre por HTTPS.

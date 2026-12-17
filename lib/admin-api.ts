@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { withBasePath } from "@/lib/site";
+
 let sessionToken: string | null = null;
 
 export function setSessionToken(token: string | null): void {
@@ -35,7 +37,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   const headers: Record<string, string> = { Accept: "application/json", ...authorizationHeaders() };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
-  const response = await fetch(path, {
+  const response = await fetch(withBasePath(path), {
     method: options.method ?? "GET",
     headers,
     credentials: "same-origin",
@@ -44,7 +46,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   });
 
   if (response.status === 401) {
-    window.location.replace("/admin/login");
+    window.location.replace(withBasePath("/admin/login"));
     throw new ApiError(401, "Sesión caducada. Vuelve a iniciar sesión.");
   }
 

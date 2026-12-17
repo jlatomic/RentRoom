@@ -1,0 +1,33 @@
+# Bloque que setup.sh instala en /etc/nginx/snippets/room-rental-locations.conf
+# y que se incluye dentro del server HTTPS del hostname de Tailscale.
+# Se puede añadir a mano al server 443 existente con:
+#   include /etc/nginx/snippets/room-rental-locations.conf;
+#
+# Si en tu servidor no existe ningun server para el hostname, setup.sh crea
+# uno propio a partir de deploy/nginx-server.conf.template.
+
+location = /pisos {
+    proxy_pass http://127.0.0.1:3005;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_buffering off;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+}
+
+location ^~ /pisos/ {
+    proxy_pass http://127.0.0.1:3005;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_buffering off;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+}

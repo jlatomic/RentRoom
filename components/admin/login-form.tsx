@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { inputAria, inputClasses } from "@/components/ui/styles";
 import { setSessionToken } from "@/lib/admin-api";
+import { withBasePath } from "@/lib/site";
 import { parseLoginInput, type FieldErrors } from "@/lib/validation";
 
 type LoginResponse = { token?: string; error?: string; fields?: FieldErrors };
@@ -44,7 +45,7 @@ export function LoginForm() {
     setFormError("");
 
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(withBasePath("/api/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",

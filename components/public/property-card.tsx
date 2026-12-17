@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { ArrowRightIcon, MapPinIcon, PhotoIcon } from "@/components/ui/icons";
+import { withBasePath } from "@/lib/site";
 import type { PropertySummary } from "@/lib/types";
 
 type PropertyCardProps = {
@@ -25,7 +26,7 @@ export function PropertyCard({ property, priority = false }: PropertyCardProps) 
       <div className="relative aspect-[4/3] overflow-hidden bg-slate-100">
         {property.cover_photo ? (
           <Image
-            src={property.cover_photo}
+            src={withBasePath(property.cover_photo)}
             alt=""
             fill
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"

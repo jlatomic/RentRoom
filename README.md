@@ -14,6 +14,7 @@ Aplicación web para un propietario particular: una zona pública con los pisos 
 - [API](#api)
 - [Despliegue en Ubuntu 24](#despliegue-en-ubuntu-24)
 - [Actualizaciones y mantenimiento](#actualizaciones-y-mantenimiento)
+- [Solución de problemas](#solución-de-problemas)
 
 ## Stack
 
@@ -26,7 +27,7 @@ Aplicación web para un propietario particular: una zona pública con los pisos 
 | ORM | Prisma 7 (cliente TypeScript + `@prisma/adapter-pg`) |
 | Autenticación | JWT (HS256, `jose`) en cookie HttpOnly; contraseña con bcrypt (`bcryptjs`) |
 | Imágenes | `next/image` (WebP) sobre `/public/images` |
-| Despliegue | systemd + Caddy + Tailscale, sin Docker ni PM2 |
+| Despliegue | systemd + NGINX + Tailscale, sin Docker ni PM2 |
 
 ## Estructura del proyecto
 
@@ -42,7 +43,7 @@ app/
     (panel)/leads/               Solicitudes
   api/
     auth/login, auth/logout, auth/me
-    leads/                       POST /api/leads
+    leads/                       POST /pisos/api/leads
     rooms/[id]/availability      PATCH
     leads/[id]/status            PATCH
     admin/stats, admin/rooms, admin/leads
@@ -60,8 +61,16 @@ prisma/
   schema.prisma                  Property, Room, Lead, AdminUser
   seed.ts, seed-data.ts          Datos iniciales
   migrations/
-proxy.ts                         Middleware: protege /admin/**
-deploy/                          systemd, Caddy y script de instalación
+proxy.ts                         Middleware: protege /pisos/admin/**
+deploy/
+  setup.sh                       Instalación/actualización completa en el servidor
+  room-rental.service            Unidad systemd de la aplicación
+  nginx-locations.conf.template  Bloques location /pisos que usa setup.sh
+  nginx-locations.conf.example   Ejemplo de los bloques location
+  nginx-server.conf.template     Server propio si no existe uno para el hostname
+  nginx-include.mjs              Inserta el include en el server existente
+  room-rental-cert.sh            Renovación del certificado de Tailscale
+  room-rental-cert.service/.timer  Timer diario de renovación
 docs/API.md                      Endpoints de la API
 public/images/
   properties/<piso>/             Fotos y plano de cada piso
@@ -71,7 +80,7 @@ scripts/set-admin-password.ts    Cambia la contraseña del administrador
 
 ## Ejecución local
 
-Requisitos: Node.js 22 o superior y PostgreSQL 14 o superior en local.
+Requisitos: Node.js 20.19 o superior (Next.js 16 y Prisma 7 lo exigen) y PostgreSQL 14 o superior en local.
 
 1. Instalar dependencias y configurar el entorno:
 
@@ -93,15 +102,18 @@ Requisitos: Node.js 22 o superior y PostgreSQL 14 o superior en local.
    CREATE DATABASE roomrental OWNER roomrental_user ENCODING 'UTF8' TEMPLATE template0;
    ```
 
-3. Crear las tablas, cargar los datos y arrancar:
+3. Generar el cliente de Prisma, crear las tablas, cargar los datos y arrancar:
 
    ```bash
+   npm run db:generate
    npx prisma migrate dev
    npx prisma db seed
    npm run dev
    ```
 
-Abre <http://localhost:3000>. El panel está en <http://localhost:3000/admin/login>.
+   El cliente de Prisma se genera en `lib/generated/prisma`, que no está en git. Hay que ejecutar `npm run db:generate` después de una instalación limpia o de un cambio de esquema; `prisma migrate deploy` no lo genera.
+
+La aplicación se publica bajo el `basePath` `/pisos` (configurado en `next.config.ts` y usado también por NGINX en producción). Abre <http://localhost:3000/pisos>. El panel está en <http://localhost:3000/pisos/admin/login>.
 
 Scripts útiles:
 
@@ -111,6 +123,8 @@ Scripts útiles:
 | `npm run build` y `npm start` | Build de producción y arranque. |
 | `npm run lint` | ESLint. |
 | `npm run typecheck` | Comprobación de tipos. |
+| `npm run db:generate` | Genera el cliente de Prisma en `lib/generated/prisma`. |
+| `npm run db:deploy` | Aplica las migraciones pendientes (`prisma migrate deploy`). |
 | `npm run db:seed` | Vuelve a ejecutar el seed (se puede repetir sin borrar nada). |
 | `npm run db:studio` | Prisma Studio para ver la base de datos. |
 | `npm run admin:password` | Cambia la contraseña del administrador (ver [Panel](#panel-de-administración)). |
@@ -130,14 +144,14 @@ Defínelas en `.env` (copia `.env.example`). Nunca uses el prefijo `NEXT_PUBLIC_
 
 `JWT_SECRET` se valida al usarse: si falta o es más corto de 32 caracteres, el login y el panel devuelven un error que lo indica.
 
+En `DATABASE_URL` usa una contraseña URL-safe (letras, números, `-`, `_`); si incluyes caracteres especiales deben ir codificados con `%XX`. `deploy/setup.sh` genera contraseñas aleatorias seguras y sincroniza la contraseña del rol con la de `.env`.
+
 ## Datos: qué carga el seed y qué tienes que revisar
 
 `prisma/seed.ts` lee `prisma/seed-data.ts` y crea:
 
 - El administrador (`AdminUser`).
 - Tus 4 pisos y sus 21 habitaciones: **Delicias Izquierda** (6), **Delicias Derecha** (6), **Antracita** (7) y **Cartagena** (2). Hay 10 habitaciones marcadas como disponibles y 11 como no disponibles, a modo de estado inicial.
-
-El enunciado pedía 2 pisos y 6 habitaciones de ejemplo. Como el repositorio ya contenía los datos y las fotos de tus cuatro pisos, el seed carga directamente los reales. Si quieres el catálogo de ejemplo, deja solo dos pisos en `seed-data.ts` y ejecuta `npm run db:seed` tras vaciar las tablas.
 
 El seed es repetible: no borra solicitudes, no sobrescribe la contraseña de un administrador que ya existe y no cambia la disponibilidad de habitaciones que ya están en la base de datos (la que marques en el panel se conserva).
 
@@ -155,17 +169,17 @@ El seed es repetible: no borra solicitudes, no sobrescribe la contraseña de un 
 
 Cambios y avisos sobre el material original:
 
-- Las fotos de **Habitación 5 y Habitación 6 de Delicias Izquierda son los mismos tres archivos** (posible error al copiar). Revisa la carpeta `public/images/rooms/delicias-izquierda/habitacion-6/` y sustituye los archivos por las fotos correctas; no hace falta tocar la base de datos.
+- Las fotos de **Habitación 5 y Habitación 6 de Delicias Izquierda son los mismos tres archivos**, y el material original de `DeliciasIzquierda/Images/Room6` también coincide con el de la Habitación 5. Si tienes las fotos correctas de la Habitación 6, sustitúyelas en `public/images/rooms/delicias-izquierda/habitacion-6/`; no hace falta tocar la base de datos.
 - Las carpetas `Antracita/`, `Cartagena/`, `DeliciasDerecha/` y `DeliciasIzquierda/` del raíz son el material original. Su contenido ya está copiado y renombrado en `public/images`, y están excluidas de git.
 
 Para cambiar un dato, edita `prisma/seed-data.ts` y ejecuta `npm run db:seed`.
 
 ## Panel de administración
 
-- `/admin/login`: email y contraseña. El middleware (`proxy.ts`) valida el JWT en cada petición a `/admin/**` y redirige aquí si es inválido o ha caducado (la sesión dura 8 horas).
-- `/admin/dashboard`: pisos, habitaciones totales, disponibles y solicitudes pendientes.
-- `/admin/rooms`: habitaciones agrupadas por piso, con un interruptor por habitación.
-- `/admin/leads`: solicitudes con filtro por estado y desplegable para pasarlas a Pendiente, Contactada o Descartada.
+- `/pisos/admin/login`: email y contraseña. El middleware (`proxy.ts`) valida el JWT en cada petición a `/pisos/admin/**` y redirige aquí si es inválido o ha caducado (la sesión dura 8 horas).
+- `/pisos/admin/dashboard`: pisos, habitaciones totales, disponibles y solicitudes pendientes.
+- `/pisos/admin/rooms`: habitaciones agrupadas por piso, con un interruptor por habitación.
+- `/pisos/admin/leads`: solicitudes con filtro por estado y desplegable para pasarlas a Pendiente, Contactada o Descartada.
 
 Cambiar la contraseña: define `ADMIN_PASSWORD` con la nueva contraseña (mínimo 12 caracteres) y ejecuta el script. Conserva en `.env` el email del administrador en `ADMIN_EMAIL`:
 
@@ -192,200 +206,224 @@ Endpoints, cuerpos de petición, respuestas y códigos de error en [docs/API.md]
 
 ## Despliegue en Ubuntu 24
 
-Objetivo: la app escucha solo en `127.0.0.1:3005`, gestionada por systemd; Caddy es el único punto de entrada HTTPS en un subdominio de la tailnet y PostgreSQL es la instancia nativa del servidor.
+Objetivo: la app escucha solo en `127.0.0.1:3005`, gestionada por systemd; NGINX es el único punto de entrada HTTPS en el nombre de la máquina dentro de la tailnet y PostgreSQL es la instancia nativa del servidor. No se usan Docker ni PM2.
 
-### 0. Estado del servidor (192.168.0.200, comprobado el 2026-12-12)
+### Arquitectura
 
-| Elemento | Estado |
-| --- | --- |
-| Sistema | Ubuntu 24.04.5, 4 núcleos, 12 GB de RAM |
-| Node.js | v20.20.2 en `/usr/bin/node` (sirve tal cual; no hace falta instalar nada) |
-| PostgreSQL | 18.7 activo en `localhost:5432` |
-| Base de datos | **Ya creada**: rol `roomrental_user` (sin `CREATEDB`) y base `roomrental`, en UTF-8. Sin tablas todavía. |
-| Caddy | v2.11.9, con el módulo de Tailscale. Su Caddyfile es todavía el de fábrica (solo `:80`). |
-| Tailscale | Activo, HTTPS habilitado. Nombre de la máquina: `picaderos-akoya-p5206-f-c015.tailf47365.ts.net` |
-| Puerto 3005 | Libre |
+```
+dispositivo de la tailnet
+        │ HTTPS (443)
+        ▼
+      NGINX  ── proxy inverso ──►  Next.js en 127.0.0.1:3005 (systemd)
+        │                              │
+   certificado Tailscale               ▼
+   (/etc/ssl/tailscale)          PostgreSQL local (5432)
+```
 
-### 1. Preparativos
+NGINX termina TLS en el hostname de Tailscale. El WordPress de staging que ya hubiera en la raíz `/` se conserva; Pisos se publica bajo `/pisos` y NGINX solo reenvía `/pisos` y `/pisos/...` a Next.js. La aplicación sigue escuchando solo en loopback, de modo que no es accesible directamente por IP ni por red local. El tráfico de los dispositivos de la tailnet llega a NGINX a través de Tailscale y el certificado se obtiene con `tailscale cert` para el nombre de la propia máquina.
+
+### Requisitos del servidor
+
+- Ubuntu 24.04.
+- Node.js 20.19 o superior en `/usr/bin/node` (Next.js 16 y Prisma 7; el servidor de ejemplo usa 20.20).
+- PostgreSQL activo en `localhost:5432`.
+- NGINX instalado y gestionado por systemd.
+- Tailscale conectado, con MagicDNS y certificados HTTPS habilitados en la tailnet.
+- `git`, `curl` y `openssl` instalados.
+- Acceso SSH con un usuario que pueda usar `sudo`.
+- Los puertos 80 y 443 libres o ya en manos de NGINX. Si Caddy u otro proxy los ocupa, desactívalo antes: `setup.sh` se niega a continuar si detecta otro proceso en esos puertos.
+- Si ya existe un `server` de NGINX en el 443 para el hostname (por ejemplo, el WordPress de staging), `setup.sh` añade un `include` con los `location` de `/pisos` dentro de ese mismo `server`; si no existe, crea `/etc/nginx/sites-available/room-rental.conf`. En ambos casos valida con `nginx -t` y restaura la configuración anterior si la validación falla.
+
+Comprueba el estado con:
 
 ```bash
-sudo apt update && sudo apt install -y git curl
-systemctl status postgresql          # debe estar activo
-command -v node                      # /usr/bin/node
+node --version
+systemctl status postgresql
+systemctl status nginx
+tailscale status
 ```
 
-Node.js 20.9 o superior es requisito de Next.js 16. En otro servidor sin esa versión, instala la 22 LTS (el binario queda en `/usr/bin/node`, la ruta que usa el servicio):
+### Instalación
+
+En tu copia local tienes `.env.server` (no está en git) con la contraseña real de la base de datos, un `JWT_SECRET` y la contraseña inicial del administrador. Súbelo al servidor y clona el repositorio:
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt install -y nodejs
+scp .env.server picaderos@192.168.0.200:/tmp/env.server
+ssh picaderos@192.168.0.200
 ```
 
-### 2. Opción A: instalación automática (recomendada)
-
-En tu copia local del proyecto tienes `.env.server`, generado para este servidor: contiene la contraseña real de la base de datos, un `JWT_SECRET` y la contraseña inicial del administrador. No está en git. Súbelo como `.env` justo después de clonar:
+Ya en el servidor:
 
 ```bash
-sudo git clone https://github.com/usuario/pisos.git /var/www/room-rental
-sudo cp .env.server /var/www/room-rental/.env && sudo chmod 600 /var/www/room-rental/.env
-sudo bash deploy/setup.sh https://github.com/usuario/pisos.git
+sudo git clone <URL-DEL-REPO> /var/www/room-rental
+sudo cp /tmp/env.server /var/www/room-rental/.env
+sudo chmod 600 /var/www/room-rental/.env
+rm /tmp/env.server
+sudo bash /var/www/room-rental/deploy/setup.sh
 ```
 
-El script es idempotente: detecta el código y el `.env`, deja la base de datos como está (solo sincroniza la contraseña del rol con la de `DATABASE_URL`), instala dependencias, ejecuta migraciones y seed, compila e instala el servicio. Si no hubiera `.env`, generaría uno nuevo con contraseñas aleatorias.
+El argumento de URL del repositorio solo es necesario si la carpeta `/var/www/room-rental` no existe todavía como repositorio git; si ya está clonada, `setup.sh` detecta el `.git` y no hace falta pasarlo.
 
-La contraseña inicial del administrador es el valor de `ADMIN_PASSWORD` del `.env`. Cámbiala tras el primer inicio de sesión.
+`deploy/setup.sh` es idempotente (se puede repetir sin peligro) y hace todo esto:
 
-Si prefieres hacerlo a mano, sigue los pasos 3 a 7.
+1. Crea el usuario del sistema `roomrental`, sin shell ni privilegios.
+2. Clona el repositorio o actualiza el existente (`git pull --ff-only`).
+3. Prepara `.env`: si no existe, lo crea con contraseñas aleatorias para la base de datos, `JWT_SECRET` y el administrador. Si ya existe, lo respeta.
+4. Crea el rol y la base de datos de PostgreSQL si no existen y sincroniza la contraseña del rol con la de `DATABASE_URL`. En producción el rol se crea sin `CREATEDB`.
+5. Instala dependencias (`npm ci`), genera el cliente de Prisma (`prisma generate`), aplica migraciones (`prisma migrate deploy`), ejecuta el seed y compila (`npm run build`), todo como usuario `roomrental`.
+6. Instala y arranca el servicio systemd `room-rental` y comprueba que `http://127.0.0.1:3005/pisos` responde.
+7. Obtiene el nombre de la máquina en Tailscale con `tailscale status --json`. Si el certificado TLS existente `/etc/ssl/tailscale/<hostname>.crt` y `.key` falta o caduca en menos de 30 días, lo solicita con `tailscale cert`; si ya es válido, lo reutiliza. En este servidor ya existe un certificado válido para el hostname, compartido con WordPress.
+8. Instala `/etc/nginx/snippets/room-rental-locations.conf` con los `location` de `/pisos`. Si encuentra un `server` HTTPS para el hostname, le inserta el `include` (de forma idempotente y con copia de seguridad); si no existe, crea un `server` propio. Valida con `nginx -t` y recarga NGINX. El resto de sitios de NGINX no se toca.
+9. Instala y activa el timer `room-rental-cert.timer`, que comprueba cada día el certificado y lo renueva con `tailscale cert` cuando le quedan menos de 30 días.
 
-### 3. Base de datos
-
-Ya está creada (ver [estado del servidor](#0-estado-del-servidor-1921680200-comprobado-el-2026-12-12)). En otro servidor se crearía así:
+Al terminar verás la URL pública y cómo consultar la contraseña inicial del administrador:
 
 ```bash
-sudo -u postgres psql
+sudo grep '^ADMIN_PASSWORD=' /var/www/room-rental/.env
 ```
 
-```sql
-CREATE ROLE roomrental_user LOGIN PASSWORD 'una-contraseña-larga';
-CREATE DATABASE roomrental OWNER roomrental_user ENCODING 'UTF8' TEMPLATE template0;
+Cámbiala tras el primer inicio de sesión (ver [mantenimiento](#cambiar-la-contraseña-del-administrador)). Si partiste de `.env.server`, la contraseña inicial es la que ya traía ese archivo.
+
+### Acceso
+
+Abre desde un dispositivo conectado a Tailscale:
+
+```
+https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
 ```
 
-En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `prisma migrate dev`).
+Ese nombre es el de la máquina en Tailscale (`tailscale status` lo muestra). Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. El WordPress de staging existente sigue en la raíz `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/`.
 
-### 4. Usuario, código y entorno
+El panel está en `https://<nombre-tailscale>/pisos/admin/login`. Todas las rutas de la aplicación (páginas, API, assets e imágenes) llevan el prefijo `/pisos`.
+
+### NGINX
+
+El script instala `/etc/nginx/snippets/room-rental-locations.conf` y lo incluye dentro del `server` HTTPS del hostname. Si ya existe un sitio para ese hostname (el WordPress de staging), edita su fichero solo para añadir una línea `include`; no sustituye el sitio ni sus `location` de WordPress. En este servidor el fichero afectado es `/etc/nginx/sites-available/wordpress-staging.conf`.
+
+Para ver la configuración instalada:
 
 ```bash
-sudo useradd --system --home-dir /var/www/room-rental --shell /usr/sbin/nologin roomrental
-sudo git clone https://github.com/usuario/pisos.git /var/www/room-rental
-sudo chown -R roomrental:roomrental /var/www/room-rental
+sudo nano /etc/nginx/snippets/room-rental-locations.conf
+sudo nano /etc/nginx/sites-available/wordpress-staging.conf
+sudo nginx -t
+sudo systemctl reload nginx
 ```
 
-Crea `/var/www/room-rental/.env` con `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL` y `ADMIN_PASSWORD`, y protégelo:
+El contenido de referencia está en `deploy/nginx-locations.conf.example`. Lo importante de los bloques es:
+
+- `location = /pisos` y `location ^~ /pisos/`: solo esas rutas se envían a la aplicación. `^~` evita que la regex de PHP de WordPress capture rutas de la aplicación.
+- `proxy_pass http://127.0.0.1:3005;` conservando el prefijo `/pisos`.
+- `X-Forwarded-For` y `X-Real-IP` se sobrescriben con `$remote_addr`. La aplicación usa esa IP para limitar los intentos de login; si NGINX reenviara el valor que manda el cliente, se podría falsear.
+
+Si no existe ningún `server` para el hostname, `setup.sh` crea uno propio a partir de `deploy/nginx-server.conf.template` con el certificado de Tailscale y un `include` de los `location` de `/pisos`.
+
+Si cambias el puerto de la aplicación, actualiza `deploy/room-rental.service`, `deploy/setup.sh` y `deploy/nginx-locations.conf.template` y vuelve a ejecutar el script. El `basePath` `/pisos` se define en `next.config.ts` y también en `lib/site.ts`; si se cambia, hay que cambiar ambos y la plantilla de NGINX.
+
+### Certificado y renovación
+
+El certificado lo emite Let's Encrypt a través de Tailscale y caduca a los 90 días. Se guarda en `/etc/ssl/tailscale/<hostname>.crt` y `.key`; es el mismo fichero que usa el WordPress de staging. `setup.sh` lo reutiliza si es válido y el timer `room-rental-cert.timer` lo revisa a diario; si quedan menos de 30 días, lo renueva con `tailscale cert` y recarga NGINX. Para forzar una renovación:
 
 ```bash
-sudo nano /var/www/room-rental/.env
-sudo chown roomrental:roomrental /var/www/room-rental/.env && sudo chmod 600 /var/www/room-rental/.env
-openssl rand -base64 48            # valor para JWT_SECRET
+sudo systemctl start room-rental-cert.service
+sudo journalctl -u room-rental-cert -n 20
 ```
 
-### 5. Comprobar que el puerto 3005 está libre
+Para ver el estado del timer:
 
 ```bash
-ss -tlnp | grep ':3005 '           # no debe devolver nada
-ss -tlnp                           # lista completa de puertos en escucha
+systemctl list-timers room-rental-cert.timer
 ```
 
-Si 3005 ya lo usa otra aplicación, cambia el puerto en `deploy/room-rental.service` (`-p`) y en el `Caddyfile`, y elige un puerto que no aparezca en esa lista.
+Si Tailscale no está conectado o HTTPS no está habilitado en la tailnet, `tailscale cert` falla. Habilítalo en la consola de Tailscale (DNS → HTTPS Certificates) y vuelve a ejecutar el script.
 
-### 6. Dependencias, base de datos y build
+### Si prefieres hacerlo a mano
+
+Los pasos manuales equivalentes están en [Deploy.md](Deploy.md): usuario, `.env`, base de datos, dependencias, migraciones, build, systemd, certificado y NGINX.
+
+## Actualizaciones y mantenimiento
+
+Actualizar a la última versión del repositorio:
+
+```bash
+sudo bash /var/www/room-rental/deploy/setup.sh
+```
+
+El script actualiza el código, instala dependencias, regenera el cliente de Prisma, aplica migraciones, ejecuta el seed (sin borrar solicitudes ni cambiar la disponibilidad ya marcada), recompila, reinicia el servicio y vuelve a validar y recargar NGINX.
+
+Si quieres hacerlo a mano:
 
 ```bash
 cd /var/www/room-rental
-sudo -u roomrental -H npm ci                 # completo, sin --omit=dev: el build y el seed se ejecutan en el servidor
-sudo -u roomrental -H npx prisma migrate deploy   # crea las tablas y genera el cliente Prisma
-sudo -u roomrental -H npx prisma db seed
-sudo -u roomrental -H npm run build           # necesita DATABASE_URL: prerenderiza la home
+sudo -u roomrental -H git pull --ff-only
+sudo -u roomrental -H npm ci
+sudo -u roomrental -H npx prisma generate
+sudo -u roomrental -H npx prisma migrate deploy
+sudo -u roomrental -H npm run build
+sudo systemctl restart room-rental
 ```
-
-`npm ci` instala las dependencias del proyecto; no requiere compiladores nativos.
-
-### 7. Servicio systemd
-
-```bash
-sudo install -m 644 /var/www/room-rental/deploy/room-rental.service /etc/systemd/system/room-rental.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now room-rental
-systemctl status room-rental
-curl -I http://127.0.0.1:3005/       # HTTP/1.1 200 OK
-```
-
-Comprueba el aislamiento:
-
-```bash
-ss -tlnp | grep 3005                # debe escuchar solo en 127.0.0.1:3005
-```
-
-La unidad incluye hardening básico (sin privilegios nuevos, sistema de archivos de solo lectura salvo `.next/cache` y `.next/server`, sin capabilities, solo tráfico de loopback). Si el journal muestra errores de escritura (`EROFS`), añade la ruta afectada a `ReadWritePaths`.
-
-### 8. Caddy como proxy inverso
-
-En este servidor ya están Tailscale (con HTTPS habilitado) y Caddy con el módulo de Tailscale. `deploy/Caddyfile.example` está ya preparado con los datos reales.
-
-1. Edita `/etc/caddy/Caddyfile`. Añade la opción global `{ tailscale }` al principio del archivo, antes del primer bloque de sitio, y el bloque de sitio de la aplicación al final. Deja el sitio `:80` que ya existe.
-2. Valida y recarga:
-
-   ```bash
-   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
-   ```
-
-Caddy obtiene y renueva el certificado TLS automáticamente, sin Let's Encrypt ni certificados manuales. No hace falta `tailscale serve`: solo los dispositivos de la tailnet llegan a ese nombre, y `room-rental` no interfiere con los demás servicios.
-
-Abre <https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net> desde un dispositivo conectado a Tailscale.
-
-Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. Las aplicaciones futuras de este servidor se distinguen por ruta (hay una plantilla en `Caddyfile.example`).
-
-## Actualizaciones y mantenimiento
 
 Logs y estado:
 
 ```bash
-journalctl -u room-rental -f         # logs en vivo
+journalctl -u room-rental -f         # logs de la aplicación en vivo
 journalctl -u room-rental -n 100
 sudo systemctl restart room-rental
+sudo systemctl status nginx
+sudo journalctl -u nginx -n 50
 ```
 
-Actualizar el código (vuelve a ejecutar los pasos 6 y 7; o el script completo, que también sirve para actualizar):
+### Cambiar la contraseña del administrador
 
 ```bash
-cd /var/www/room-rental && sudo -u roomrental -H git pull
-sudo -u roomrental -H npm ci && sudo -u roomrental -H npx prisma migrate deploy && sudo -u roomrental -H npm run build
-sudo systemctl restart room-rental
+cd /var/www/room-rental
+sudo -u roomrental -H env ADMIN_PASSWORD='la-nueva-contraseña' npx tsx scripts/set-admin-password.ts
 ```
 
-Copias de seguridad de las solicitudes:
+Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`. Las sesiones abiertas siguen siendo válidas hasta que caduquen.
+
+### Copias de seguridad
+
+Las solicitudes están en PostgreSQL:
 
 ```bash
 sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
 ```
 
-Añadir otra aplicación a este servidor: repite el patrón (usuario propio, app en `127.0.0.1:<puerto libre>` que no aparezca en `ss -tlnp`, unidad systemd propia) y sirve detrás del mismo nombre de Tailscale, separando por ruta:
+Una copia completa de la base de datos:
 
+```bash
+sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
 ```
-picaderos-akoya-p5206-f-c015.tailf47365.ts.net {
-	handle_path /otra-app/* {
-		reverse_proxy 127.0.0.1:<puerto>
-	}
-	handle {
-		reverse_proxy 127.0.0.1:3005
-	}
+
+El resto de los datos (pisos, habitaciones, fotos) está en el código, así que se recupera desde git y el seed.
+
+### Añadir otra aplicación al mismo servidor
+
+Cada aplicación debe usar su propio usuario, su propio puerto libre en `127.0.0.1` y su propia unidad systemd. Como Tailscale solo da certificado al nombre de la máquina, las aplicaciones comparten hostname y se separan por ruta (o se publican con otro servidor de NGINX si se necesita otro subdominio de la tailnet). Un ejemplo de ruta extra en NGINX:
+
+```nginx
+location /otra-app/ {
+    proxy_pass http://127.0.0.1:3006/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
+Antes de elegir un puerto, comprueba que esté libre con `ss -tlnp`.
 
-# Despliegue BDs
-He preparado la base de datos en el servidor y he comprobado por SSH que el despliegue previsto encaja; no he desplegado la aplicación ni he tocado Caddy ni systemd.
+## Solución de problemas
 
-## Hecho en el servidor (192.168.0.200)
-- **Base de datos creada**: rol `roomrental_user` (sin `CREATEDB`, como corresponde en producción) y base `roomrental` en UTF-8, en el PostgreSQL 18.7. Verifiqué que se puede conectar con ese usuario; las tablas aún no existen, las crea el despliegue.
-- **`.env.server` en tu copia local**: contiene la contraseña real de esa base de datos, un `JWT_SECRET` y la contraseña inicial del administrador. Está excluido de git; es el archivo que subes al servidor como `.env`.
-
-## Lo que encontré al mirar el servidor
-- **Node.js 20.20.2 ya instalado** en `/usr/bin/node`, que es la versión mínima que pide Next.js 16; no hay que instalar nada.
-- **El puerto 3005 está libre.**
-- **Tailscale está activo y con HTTPS habilitado.**
-- **El hostname no puede ser `habitaciones.<tailnet>.ts.net`.** Tailscale solo emite certificados para el nombre de la propia máquina, así que la web se publicará en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net`. Para las aplicaciones futuras de ese servidor hay que separar por ruta.
-- **El Caddyfile es el de fábrica** (solo un `:80` con `file_server`), no uno con otras aplicaciones. Caddy sí trae el módulo de Tailscale, pero hay que añadirle la opción global `{ tailscale }`.
-
-Con esto ajusté `deploy/Caddyfile.example` con los datos reales y la sección de despliegue del `README.md`.
-
-## Lo que queda por hacer
-1. Subir el proyecto a un repositorio git, que ahora mismo no existe.
-2. En el servidor, clonar, copiar `.env.server` como `/var/www/room-rental/.env` y ejecutar `sudo bash deploy/setup.sh <url-del-repo>`. Los comandos exactos están en el README.
-3. Añadir al `/etc/caddy/Caddyfile` la opción global `{ tailscale }` al principio y el bloque de sitio de la aplicación, y recargar Caddy.
-
-`deploy/setup.sh` solo está revisado sintácticamente; la primera vez que se ejecute de verdad será en ese paso 2.
-
-También quité del final del `README.md` mi mensaje anterior, que estaba pegado ahí.
-
-Las contraseles que me has pasado están solo en este chat; no las he escrito en ningún archivo del proyecto.
-
+| Síntoma | Qué mirar |
+| --- | --- |
+| `setup.sh` acaba en «La aplicacion no responde» | `journalctl -u room-rental -n 50`; revisa `.env` y el puerto 3005. |
+| El build falla con «can't reach database» | `DATABASE_URL` en `/var/www/room-rental/.env` y `systemctl status postgresql`. |
+| Error `EROFS` en el journal | Añade la ruta afectada a `ReadWritePaths` en `room-rental.service` y ejecuta `systemctl daemon-reload`; `setup.sh` ya crea `.next/cache` y `.next/server`. |
+| El panel devuelve «No autorizado» siempre | `JWT_SECRET` en `.env` (mínimo 32 caracteres) y reinicia `room-rental`. |
+| El navegador no abre `https://<nombre>.ts.net` | Que el dispositivo esté conectado a Tailscale, `tailscale status`, `sudo nginx -t`, `systemctl status nginx` y `sudo journalctl -u nginx -n 50`. |
+| `nginx -t` falla al ejecutar `setup.sh` | Revisa el error que muestra; el script restaura la configuración anterior y no recarga. |
+| El certificado no se renueva | `sudo journalctl -u room-rental-cert -n 50` y que HTTPS esté habilitado en Tailscale. |
+| `tailscale cert` falla | `tailscale status` debe estar conectado y el nombre debe ser el de la máquina. Revisa que HTTPS Certificates esté activado en la consola de Tailscale. |
+| Prisma dice que falta el cliente | Ejecuta `npm run db:generate` como `roomrental` (el script ya lo hace). |
