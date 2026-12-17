@@ -26,7 +26,7 @@ dispositivo de la tailnet
 | Tailscale | Activo con MagicDNS y HTTPS habilitados |
 | Nombre Tailscale | `picaderos-akoya-p5206-f-c015.tailf47365.ts.net` |
 | Puerto de la app | 3005 (libre) |
-| WordPress de staging | Publicado en la raíz `/` por NGINX; se conserva |
+| WordPress de staging | Publicado en `/odon/`; la raíz `/` redirige allí |
 | Pisos | Se publica en `/pisos`, con el mismo hostname y certificado |
 
 ## Qué hay que tener a mano
@@ -36,7 +36,7 @@ dispositivo de la tailnet
 - Acceso por SSH al servidor con un usuario que pueda hacer `sudo`.
 - Tailscale conectado en el servidor y HTTPS habilitado en la tailnet (consola de Tailscale: DNS → HTTPS Certificates).
 - Los puertos 80 y 443 libres o ya en manos de NGINX. Si Caddy u otro proxy los ocupa, desactívalo antes.
-- Si ya hay un `server` de NGINX para el hostname (como el WordPress de staging), se le añade un `include` con los `location` de `/pisos`; no se sustituye ese sitio.
+- Si ya hay un `server` de NGINX para el hostname (como el del WordPress de staging en `/odon`), se le añade un `include` con los `location` de `/pisos`; no se sustituye ese sitio.
 
 ## Paso 1: subir el código a un repositorio
 
@@ -130,7 +130,7 @@ En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `pri
 
 ## Paso 3: publicar con NGINX y Tailscale
 
-`setup.sh` ya deja NGINX configurado y convive con el WordPress de staging de la raíz. Si quieres hacerlo a mano:
+`setup.sh` ya deja NGINX configurado y convive con el WordPress de staging que se sirve en `/odon`. Si quieres hacerlo a mano:
 
 1. El certificado existente suele servir. Comprueba que es válido para el hostname:
 
@@ -163,7 +163,7 @@ En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `pri
 
    El contenido está en `deploy/nginx-locations.conf.example`. Solo reenvía a `http://127.0.0.1:3005` las rutas `/pisos` y `/pisos/...`, conservando el prefijo. Además de `Host` y `X-Forwarded-Proto`, sobrescribe `X-Real-IP` y `X-Forwarded-For` con `$remote_addr`: la aplicación usa esa IP para limitar intentos de login y no debe confiar en la cabecera que mande el cliente.
 
-3. Incluye el snippet en el `server` HTTPS del hostname. En este servidor el `server` existente es `/etc/nginx/sites-available/wordpress-staging.conf`; añade dentro de su bloque `server` de 443, por ejemplo antes de `location /`:
+3. Incluye el snippet en el `server` HTTPS del hostname. En este servidor el `server` existente es `/etc/nginx/sites-available/wordpress-staging.conf`; añade dentro de su bloque `server` de 443, por ejemplo antes de la primera directiva `location`:
 
    ```nginx
    include /etc/nginx/snippets/room-rental-locations.conf;
@@ -203,7 +203,9 @@ En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `pri
 
    El timer comprueba cada día el certificado; si le quedan menos de 30 días, lo renueva con `tailscale cert` y recarga NGINX. Al usar la misma ruta de certificado, también mantiene al día el TLS de WordPress.
 
-Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging sigue en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/`.
+Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/`; la raíz redirige allí.
+
+> En este servidor, WordPress se trasladó a `/odon` moviendo sus ficheros a `/var/www/wordpress/odon` y actualizando con WP-CLI las URLs de la base de datos. `setup.sh` no mueve WordPress: solo añade el `include` de `/pisos` a su `server`. Hay copias de seguridad previas al traslado en `/var/backups/wordpress/`.
 
 > Tailscale solo emite certificados para el nombre de la propia máquina. Para futuras aplicaciones en este servidor se comparte el hostname y se separan por ruta en NGINX (por ejemplo, un `location /otra-app/` que apunte a otro puerto local).
 
@@ -330,14 +332,14 @@ La lista completa de endpoints está en `docs/API.md`.
 ```bash
 sudo nginx -t
 curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
-curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/
+curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/
 ```
 
-El primer `curl` debe responder 200 con la aplicación; el segundo debe seguir respondiendo el WordPress de staging. Si fallan con un error de certificado, comprueba que estás en la tailnet y que el nombre coincide con el de `tailscale status`.
+El primer `curl` debe responder 200 con la aplicación; el segundo debe responder 200 con el WordPress de staging. La raíz `/` responde con una redirección a `/odon/`. Si fallan con un error de certificado, comprueba que estás en la tailnet y que el nombre coincide con el de `tailscale status`.
 
 ## Probar el front
 
-1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/` sigue mostrando WordPress.
+1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` muestra WordPress y que la raíz redirige allí.
 2. Entra en un piso y pulsa **Solicitar información** en una habitación disponible; rellena el formulario. Tiene que aparecer «Hemos recibido tu solicitud. Nos pondremos en contacto contigo pronto.»
 3. Abre `/pisos/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**.
 4. En **Habitaciones**, cambia un interruptor y recarga la home: el contador se actualiza.

@@ -220,7 +220,7 @@ dispositivo de la tailnet
    (/etc/ssl/tailscale)          PostgreSQL local (5432)
 ```
 
-NGINX termina TLS en el hostname de Tailscale. El WordPress de staging que ya hubiera en la raíz `/` se conserva; Pisos se publica bajo `/pisos` y NGINX solo reenvía `/pisos` y `/pisos/...` a Next.js. La aplicación sigue escuchando solo en loopback, de modo que no es accesible directamente por IP ni por red local. El tráfico de los dispositivos de la tailnet llega a NGINX a través de Tailscale y el certificado se obtiene con `tailscale cert` para el nombre de la propia máquina.
+NGINX termina TLS en el hostname de Tailscale. El WordPress de staging se publica en `/odon` y la raíz `/` redirige allí; Pisos se publica bajo `/pisos` y NGINX solo reenvía `/pisos` y `/pisos/...` a Next.js. La aplicación sigue escuchando solo en loopback, de modo que no es accesible directamente por IP ni por red local. El tráfico de los dispositivos de la tailnet llega a NGINX a través de Tailscale y el certificado se obtiene con `tailscale cert` para el nombre de la propia máquina.
 
 ### Requisitos del servidor
 
@@ -232,7 +232,7 @@ NGINX termina TLS en el hostname de Tailscale. El WordPress de staging que ya hu
 - `git`, `curl` y `openssl` instalados.
 - Acceso SSH con un usuario que pueda usar `sudo`.
 - Los puertos 80 y 443 libres o ya en manos de NGINX. Si Caddy u otro proxy los ocupa, desactívalo antes: `setup.sh` se niega a continuar si detecta otro proceso en esos puertos.
-- Si ya existe un `server` de NGINX en el 443 para el hostname (por ejemplo, el WordPress de staging), `setup.sh` añade un `include` con los `location` de `/pisos` dentro de ese mismo `server`; si no existe, crea `/etc/nginx/sites-available/room-rental.conf`. En ambos casos valida con `nginx -t` y restaura la configuración anterior si la validación falla.
+- Si ya existe un `server` de NGINX en el 443 para el hostname (por ejemplo, el del WordPress de staging en `/odon`), `setup.sh` añade un `include` con los `location` de `/pisos` dentro de ese mismo `server`; si no existe, crea `/etc/nginx/sites-available/room-rental.conf`. En ambos casos valida con `nginx -t` y restaura la configuración anterior si la validación falla.
 
 Comprueba el estado con:
 
@@ -292,7 +292,7 @@ Abre desde un dispositivo conectado a Tailscale:
 https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
 ```
 
-Ese nombre es el de la máquina en Tailscale (`tailscale status` lo muestra). Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. El WordPress de staging existente sigue en la raíz `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/`.
+Ese nombre es el de la máquina en Tailscale (`tailscale status` lo muestra). Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` y la raíz redirige allí.
 
 El panel está en `https://<nombre-tailscale>/pisos/admin/login`. Todas las rutas de la aplicación (páginas, API, assets e imágenes) llevan el prefijo `/pisos`.
 
