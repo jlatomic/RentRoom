@@ -49,3 +49,8 @@ next-env.d.ts
 /Cartagena/
 /DeliciasDerecha/
 /DeliciasIzquierda/
+
+# Fichero de información sensible
+sensibledata.md
+
+
