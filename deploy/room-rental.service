@@ -42,7 +42,6 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
 CapabilityBoundingSet=
-SystemCallFilter=@system-service
 SystemCallArchitectures=native
 # Solo loopback: NGINX es el unico punto de entrada y PostgreSQL escucha en localhost
 IPAddressAllow=localhost

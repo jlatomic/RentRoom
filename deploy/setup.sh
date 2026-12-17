@@ -180,7 +180,7 @@ run_as_app() {
 }
 
 log "Instalando dependencias (npm ci)"
-run_as_app npm ci --legacy-peer-deps --no-audit --no-fund
+run_as_app npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund
 
 log "Generando el cliente de Prisma"
 run_as_app npx prisma generate
