@@ -77,7 +77,7 @@ sudo bash /var/www/room-rental/deploy/setup.sh
 2. Clona el repositorio o actualiza el existente.
 3. Prepara `/var/www/room-rental/.env`: si no existe, lo crea con contraseñas aleatorias; si existe, lo respeta y comprueba que `JWT_SECRET` tenga al menos 32 caracteres.
 4. Crea el rol y la base de datos de PostgreSQL si no existen y sincroniza la contraseña del rol con la de `DATABASE_URL`. El rol se crea sin `CREATEDB`.
-5. Instala dependencias con `npm ci`.
+5. Instala dependencias con `npm ci --legacy-peer-deps`.
 6. Genera el cliente de Prisma con `npx prisma generate` (imprescindible en una instalación limpia: `lib/generated` no está en git y `prisma migrate deploy` no lo genera).
 7. Aplica migraciones con `npx prisma migrate deploy`.
 8. Carga los datos iniciales con `npx prisma db seed`.
@@ -103,7 +103,7 @@ sudo chown -R roomrental:roomrental /var/www/room-rental && sudo chmod 600 /var/
 sudo mkdir -p /var/cache/room-rental/npm && sudo chown -R roomrental:roomrental /var/cache/room-rental
 
 cd /var/www/room-rental
-sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npm ci
+sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npm ci --legacy-peer-deps
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma generate
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma migrate deploy
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma db seed

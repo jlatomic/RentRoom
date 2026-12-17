@@ -270,7 +270,7 @@ El argumento de URL del repositorio solo es necesario si la carpeta `/var/www/ro
 2. Clona el repositorio o actualiza el existente (`git pull --ff-only`).
 3. Prepara `.env`: si no existe, lo crea con contraseñas aleatorias para la base de datos, `JWT_SECRET` y el administrador. Si ya existe, lo respeta.
 4. Crea el rol y la base de datos de PostgreSQL si no existen y sincroniza la contraseña del rol con la de `DATABASE_URL`. En producción el rol se crea sin `CREATEDB`.
-5. Instala dependencias (`npm ci`), genera el cliente de Prisma (`prisma generate`), aplica migraciones (`prisma migrate deploy`), ejecuta el seed y compila (`npm run build`), todo como usuario `roomrental`.
+5. Instala dependencias (`npm ci --legacy-peer-deps`), genera el cliente de Prisma (`prisma generate`), aplica migraciones (`prisma migrate deploy`), ejecuta el seed y compila (`npm run build`), todo como usuario `roomrental`.
 6. Instala y arranca el servicio systemd `room-rental` y comprueba que `http://127.0.0.1:3005/pisos` responde.
 7. Obtiene el nombre de la máquina en Tailscale con `tailscale status --json`. Si el certificado TLS existente `/etc/ssl/tailscale/<hostname>.crt` y `.key` falta o caduca en menos de 30 días, lo solicita con `tailscale cert`; si ya es válido, lo reutiliza. En este servidor ya existe un certificado válido para el hostname, compartido con WordPress.
 8. Instala `/etc/nginx/snippets/room-rental-locations.conf` con los `location` de `/pisos`. Si encuentra un `server` HTTPS para el hostname, le inserta el `include` (de forma idempotente y con copia de seguridad); si no existe, crea un `server` propio. Valida con `nginx -t` y recarga NGINX. El resto de sitios de NGINX no se toca.
@@ -355,7 +355,7 @@ Si quieres hacerlo a mano:
 ```bash
 cd /var/www/room-rental
 sudo -u roomrental -H git pull --ff-only
-sudo -u roomrental -H npm ci
+sudo -u roomrental -H npm ci --legacy-peer-deps
 sudo -u roomrental -H npx prisma generate
 sudo -u roomrental -H npx prisma migrate deploy
 sudo -u roomrental -H npm run build
