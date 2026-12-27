@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Gallery } from "@/components/public/gallery";
 import { RequestInfoDialog } from "@/components/public/request-info-dialog";
-import { formatPrice } from "@/lib/format";
+import { formatDay, formatPrice } from "@/lib/format";
 import type { RoomView } from "@/lib/types";
 
 type RoomCardProps = {
@@ -39,9 +39,16 @@ export function RoomCard({ room, propertyTitle }: RoomCardProps) {
           </p>
         </div>
 
-        <p className="text-slate-700">{room.description}</p>
+        {room.description ? <p className="text-slate-700">{room.description}</p> : null}
 
         <p className="text-slate-600">{room.size_sqm} m²</p>
+
+        {room.available_from ? (
+          <p className="font-medium text-slate-700">
+            {room.is_available ? "Disponible desde el" : "Disponibilidad prevista para el"}{" "}
+            {formatDay(room.available_from)}
+          </p>
+        ) : null}
 
         {room.features.length > 0 ? (
           <ul aria-label="Características" className="flex flex-wrap gap-2">
@@ -60,6 +67,7 @@ export function RoomCard({ room, propertyTitle }: RoomCardProps) {
               roomName={room.name}
               propertyTitle={propertyTitle}
               price={room.monthly_price}
+              availableFrom={room.available_from}
             />
           ) : (
             <p className="inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-5 font-semibold text-slate-600 sm:w-auto">

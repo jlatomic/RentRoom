@@ -30,6 +30,7 @@ export type RoomView = {
   size_sqm: number;
   features: string[];
   is_available: boolean;
+  available_from: string | null;
   photos: string[];
 };
 
@@ -56,15 +57,25 @@ export type AdminStats = {
 export type AdminRoom = {
   id: string;
   name: string;
+  description: string;
   monthly_price: number;
   size_sqm: number;
+  features: string[];
   is_available: boolean;
+  available_from: string | null;
+  photos: string[];
 };
 
 export type AdminPropertyRooms = {
   id: string;
   title: string;
+  address: string;
   city: string;
+  postal_code: string;
+  description: string;
+  common_amenities: string[];
+  house_rules: string;
+  photos: string[];
   rooms: AdminRoom[];
 };
 

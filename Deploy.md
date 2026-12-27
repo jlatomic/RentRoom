@@ -1,6 +1,6 @@
 # Despliegue de Pisos
 
-Guía práctica para desplegar la aplicación en el servidor Ubuntu 24 (192.168.0.200) y publicarla por Tailscale con **NGINX** como proxy inverso.
+Guía práctica para desplegar la aplicación en el servidor Ubuntu 24 (100.67.36.99) y publicarla por Tailscale con **NGINX** como proxy inverso.
 
 Front, back y panel son el mismo proceso: una sola aplicación Next.js que sirve las páginas, la API y el panel en `127.0.0.1:3005`, bajo el `basePath` `/pisos`. Se arranca y se para con systemd, no a mano. NGINX termina TLS y reenvía `/pisos` a Next.js. PostgreSQL es la instancia nativa del servidor. No se usa Docker ni PM2.
 
@@ -57,8 +57,8 @@ Comprueba antes que `.env`, `.env.server` y `sensibledata.md` no se suben; está
 Entra por SSH y coloca el repositorio y el `.env`:
 
 ```bash
-scp .env.server picaderos@192.168.0.200:/tmp/env.server
-ssh picaderos@192.168.0.200
+scp .env.server picaderos@100.67.36.99:/tmp/env.server
+ssh picaderos@100.67.36.99
 ```
 
 ```bash
@@ -108,7 +108,7 @@ sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma migrate deploy
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npx prisma db seed
 sudo -u roomrental -H env npm_config_cache=/var/cache/room-rental/npm npm run build
-sudo install -d -o roomrental -g roomrental -m 750 /var/www/room-rental/.next/cache /var/www/room-rental/.next/server
+sudo install -d -o roomrental -g roomrental -m 750 /var/www/room-rental/.next/cache /var/www/room-rental/.next/server /var/www/room-rental/storage/uploads
 
 sudo install -m 644 deploy/room-rental.service /etc/systemd/system/room-rental.service
 sudo systemctl daemon-reload
@@ -348,7 +348,7 @@ El primer `curl` debe responder 200 con la aplicación; el segundo debe responde
 Para probar desde fuera de la tailnet, que no va a poder llegar, usa un túnel SSH desde tu equipo:
 
 ```bash
-ssh -L 3005:127.0.0.1:3005 picaderos@192.168.0.200
+ssh -L 3005:127.0.0.1:3005 picaderos@100.67.36.99
 ```
 
 Luego abre `http://localhost:3005/pisos`. El panel de administración no funcionará por este túnel: su cookie exige HTTPS y ahí solo está disponible por Tailscale.
@@ -374,7 +374,7 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`.
 
 ## Copias de seguridad
 
-Las solicitudes están en PostgreSQL:
+Los datos (pisos, habitaciones, solicitudes) están en PostgreSQL:
 
 ```bash
 sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
@@ -386,7 +386,11 @@ Copia completa:
 sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
 ```
 
-El resto de los datos (pisos, habitaciones, fotos) está en el código, así que se recupera desde git y el seed.
+Los pisos y habitaciones editados están en PostgreSQL. Las fotos subidas desde el panel están en `storage/uploads`:
+
+```bash
+sudo tar -C /var/www/room-rental -czf storage-uploads-$(date +%F).tar.gz storage/uploads
+```
 
 ## Si algo falla
 
@@ -394,7 +398,7 @@ El resto de los datos (pisos, habitaciones, fotos) está en el código, así que
 | --- | --- |
 | `setup.sh` acaba en «La aplicacion no responde» | `journalctl -u room-rental -n 50` |
 | El build falla con «can't reach database» | `DATABASE_URL` en `.env` y `systemctl status postgresql` |
-| Error `EROFS` en el journal | Añadir la ruta indicada a `ReadWritePaths` en `room-rental.service` y `systemctl daemon-reload` |
+| Error `EROFS` en el journal | Añadir la ruta indicada a `ReadWritePaths` en `room-rental.service` y `systemctl daemon-reload`; `setup.sh` ya crea `.next/cache`, `.next/server` y `storage/uploads` |
 | El panel devuelve «No autorizado» siempre | `JWT_SECRET` en `.env` (mínimo 32 caracteres) y reiniciar el servicio |
 | El navegador no abre el nombre `ts.net` | Que el dispositivo esté conectado a Tailscale, `sudo nginx -t` y `sudo journalctl -u nginx -n 50` |
 | `nginx -t` falla | Revisa el error que muestra; `setup.sh` restaura la configuración anterior si la nueva no valida |

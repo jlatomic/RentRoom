@@ -23,11 +23,11 @@ StandardError=journal
 SyslogIdentifier=room-rental
 
 # Hardening basico.
-# ReadWritePaths: Next.js escribe la cache de imagenes en .next/cache y
-# revalida la home (ISR) en .next/server.
+# ReadWritePaths: Next.js escribe la cache de imagenes en .next/cache,
+# revalida la home (ISR) en .next/server y guarda las fotos subidas en storage.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/var/www/room-rental/.next/cache /var/www/room-rental/.next/server
+ReadWritePaths=/var/www/room-rental/.next/cache /var/www/room-rental/.next/server /var/www/room-rental/storage
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

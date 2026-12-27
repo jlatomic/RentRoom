@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { RoomsView } from "@/components/admin/rooms-view";
 
 export const metadata: Metadata = {
-  title: "Habitaciones",
+  title: "Pisos y habitaciones",
 };
 
 export default function AdminRoomsPage() {

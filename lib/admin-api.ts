@@ -59,6 +59,32 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   return payload as T;
 }
 
+export async function apiUpload<T>(path: string, files: File[]): Promise<T> {
+  const formData = new FormData();
+  for (const file of files) formData.append("files", file);
+
+  const response = await fetch(withBasePath(path), {
+    method: "POST",
+    headers: { Accept: "application/json", ...authorizationHeaders() },
+    credentials: "same-origin",
+    cache: "no-store",
+    body: formData,
+  });
+
+  if (response.status === 401) {
+    window.location.replace(withBasePath("/admin/login"));
+    throw new ApiError(401, "Sesión caducada. Vuelve a iniciar sesión.");
+  }
+
+  const payload = (await response.json().catch(() => null)) as (T & ApiBody) | null;
+
+  if (!response.ok) {
+    throw new ApiError(response.status, payload?.error ?? "Error inesperado.", payload?.fields ?? {});
+  }
+
+  return payload as T;
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "Error inesperado.";
 }
@@ -95,5 +121,9 @@ export function useApi<T>(path: string) {
     setRequestId((current) => current + 1);
   }, []);
 
-  return { ...state, reload };
+  const updateData = useCallback((updater: (current: T | null) => T | null) => {
+    setState((current) => ({ ...current, data: updater(current.data) }));
+  }, []);
+
+  return { ...state, reload, updateData };
 }

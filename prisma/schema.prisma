@@ -40,6 +40,7 @@ model Room {
   size_sqm      Int
   features      String[]
   is_available  Boolean  @default(true)
+  available_from DateTime? @db.Date
   photos        String[]
   created_at    DateTime @default(now())
 

@@ -54,14 +54,14 @@ async function seedCatalog(db: Db): Promise<void> {
     await db.property.upsert({
       where: { id: property.id },
       create: fields,
-      update: fields,
+      update: {},
     });
 
     for (const { is_available, ...room } of rooms) {
       await db.room.upsert({
         where: { id: room.id },
         create: { ...room, property_id: property.id, is_available },
-        update: { ...room, property_id: property.id },
+        update: {},
       });
     }
 

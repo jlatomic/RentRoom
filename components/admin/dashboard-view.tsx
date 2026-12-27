@@ -63,7 +63,7 @@ export function DashboardView() {
             href="/admin/rooms"
             className="mt-4 inline-flex min-h-11 items-center rounded-lg font-semibold text-brand-700 hover:text-brand-600"
           >
-            Gestionar disponibilidad
+            Gestionar pisos y habitaciones
           </Link>
         </section>
 

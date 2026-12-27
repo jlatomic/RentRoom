@@ -1,6 +1,6 @@
 # Pisos · Habitaciones en alquiler
 
-Aplicación web para un propietario particular: una zona pública con los pisos y sus habitaciones, un formulario de solicitud de información por habitación y un panel de administración para gestionar la disponibilidad y las solicitudes.
+Aplicación web para un propietario particular: una zona pública con los pisos y sus habitaciones, un formulario de solicitud de información por habitación y un panel de administración para editar pisos y habitaciones, gestionar fotografías, precios, fechas de disponibilidad y solicitudes.
 
 ## Índice
 
@@ -26,7 +26,7 @@ Aplicación web para un propietario particular: una zona pública con los pisos 
 | Base de datos | PostgreSQL |
 | ORM | Prisma 7 (cliente TypeScript + `@prisma/adapter-pg`) |
 | Autenticación | JWT (HS256, `jose`) en cookie HttpOnly; contraseña con bcrypt (`bcryptjs`) |
-| Imágenes | `next/image` (WebP) sobre `/public/images` |
+| Imágenes | `next/image` (WebP) sobre `/public/images` y fotos subidas en `storage/uploads` |
 | Despliegue | systemd + NGINX + Tailscale, sin Docker ni PM2 |
 
 ## Estructura del proyecto
@@ -39,24 +39,31 @@ app/
   admin/
     (auth)/login/page.tsx        Login
     (panel)/dashboard/           Métricas
-    (panel)/rooms/               Disponibilidad por habitación
+    (panel)/rooms/               Edición de pisos, habitaciones y fotos
     (panel)/leads/               Solicitudes
+  uploads/[file]/route.ts        Sirve las fotos subidas desde el panel
   api/
     auth/login, auth/logout, auth/me
     leads/                       POST /pisos/api/leads
     rooms/[id]/availability      PATCH
     leads/[id]/status            PATCH
     admin/stats, admin/rooms, admin/leads
+    admin/rooms/[id]             PATCH
+    admin/properties/[id]        PATCH
+    admin/rooms/[id]/photos      POST y PATCH
+    admin/properties/[id]/photos POST y PATCH
   error.tsx, not-found.tsx, robots.ts, icon.svg
 components/
   public/                        Tarjetas, galería, formulario de solicitud
-  admin/                         Vistas del panel
+  admin/                         Vistas, editores y gestor de fotos del panel
   ui/                            Botones, campos, insignias, iconos
 lib/
   prisma.ts, queries.ts          Acceso a datos
   auth.ts                        Firma y verificación del JWT
   validation.ts                  Validación compartida (cliente y servidor)
   admin-api.ts                   Cliente fetch del panel
+  uploads.ts                     Guardado y lectura de fotos subidas
+  admin-photos.ts                Altas, orden, portada y borrado de fotos
 prisma/
   schema.prisma                  Property, Room, Lead, AdminUser
   seed.ts, seed-data.ts          Datos iniciales
@@ -75,6 +82,7 @@ docs/API.md                      Endpoints de la API
 public/images/
   properties/<piso>/             Fotos y plano de cada piso
   rooms/<piso>/habitacion-N/     Fotos de cada habitación
+storage/uploads/                 Fotos subidas desde el panel (no está en git)
 scripts/set-admin-password.ts    Cambia la contraseña del administrador
 ```
 
@@ -153,7 +161,7 @@ En `DATABASE_URL` usa una contraseña URL-safe (letras, números, `-`, `_`); si 
 - El administrador (`AdminUser`).
 - Tus 4 pisos y sus 21 habitaciones: **Delicias Izquierda** (6), **Delicias Derecha** (6), **Antracita** (7) y **Cartagena** (2). Hay 10 habitaciones marcadas como disponibles y 11 como no disponibles, a modo de estado inicial.
 
-El seed es repetible: no borra solicitudes, no sobrescribe la contraseña de un administrador que ya existe y no cambia la disponibilidad de habitaciones que ya están en la base de datos (la que marques en el panel se conserva).
+El seed es repetible y solo crea lo que falta: no borra solicitudes, no sobrescribe la contraseña de un administrador que ya existe y no modifica los pisos ni las habitaciones que ya están en la base de datos. Los cambios que hagas desde el panel se conservan.
 
 **Revisa estos datos antes de publicar**, porque son valores de ejemplo redactados a partir de los planos y las fotos:
 
@@ -166,20 +174,31 @@ El seed es repetible: no borra solicitudes, no sobrescribe la contraseña de un 
 | Descripciones y características | `description`, `features` | Redactadas a partir de las fotos. Antracita y Cartagena se han descrito solo con el plano, porque no tienen fotos. |
 | Normas de la casa | `house_rules` | Texto genérico. Adáptalo a tus normas. |
 | Disponibilidad inicial | `is_available` | Solo se aplica la primera vez; luego se gestiona desde el panel. |
+| Fecha de disponibilidad | `available_from` | Vacía inicialmente; se define desde el panel. |
 
 Cambios y avisos sobre el material original:
 
 - Las fotos de **Habitación 5 y Habitación 6 de Delicias Izquierda son los mismos tres archivos**, y el material original de `DeliciasIzquierda/Images/Room6` también coincide con el de la Habitación 5. Si tienes las fotos correctas de la Habitación 6, sustitúyelas en `public/images/rooms/delicias-izquierda/habitacion-6/`; no hace falta tocar la base de datos.
 - Las carpetas `Antracita/`, `Cartagena/`, `DeliciasDerecha/` y `DeliciasIzquierda/` del raíz son el material original. Su contenido ya está copiado y renombrado en `public/images`, y están excluidas de git.
 
-Para cambiar un dato, edita `prisma/seed-data.ts` y ejecuta `npm run db:seed`.
+Los datos ya existentes se editan desde el panel (`/pisos/admin/rooms`). Cambiar `prisma/seed-data.ts` solo afecta a una instalación nueva o a registros que todavía no existan.
 
 ## Panel de administración
 
 - `/pisos/admin/login`: email y contraseña. El middleware (`proxy.ts`) valida el JWT en cada petición a `/pisos/admin/**` y redirige aquí si es inválido o ha caducado (la sesión dura 8 horas).
 - `/pisos/admin/dashboard`: pisos, habitaciones totales, disponibles y solicitudes pendientes.
-- `/pisos/admin/rooms`: habitaciones agrupadas por piso, con un interruptor por habitación.
+- `/pisos/admin/rooms`: edición de pisos y habitaciones. Cada piso permite cambiar título, dirección, ciudad, código postal, descripción, servicios y normas, además de sus fotos. Cada habitación permite cambiar nombre, descripción, precio mensual, superficie, características, disponibilidad, fecha `Disponible desde` y fotos.
 - `/pisos/admin/leads`: solicitudes con filtro por estado y desplegable para pasarlas a Pendiente, Contactada o Descartada.
+
+### Fotos y foto de portada
+
+Las fotos se gestionan desde la sección **Pisos y habitaciones**:
+
+- Se pueden subir fotos JPG, PNG o WebP (máximo 10 MB por foto y 10 fotos por subida).
+- La primera foto de cada piso o habitación es la **foto de portada o perfil**. Se puede cambiar con **Usar como portada** o reordenando las fotos.
+- Cada foto se puede sustituir por otra o eliminar. Los cambios de fotos se guardan al momento.
+- Las fotos subidas se guardan en `storage/uploads` y se sirven bajo `/pisos/uploads/...`; no se guardan en git.
+- Las fotos originales de `public/images` siguen siendo archivos estáticos. Si se quitan de una ficha, el archivo original no se borra.
 
 Cambiar la contraseña: define `ADMIN_PASSWORD` con la nueva contraseña (mínimo 12 caracteres) y ejecuta el script. Conserva en `.env` el email del administrador en `ADMIN_EMAIL`:
 
@@ -191,14 +210,17 @@ Las sesiones que ya estuvieran abiertas siguen siendo válidas hasta que caduque
 
 ## Fotografías
 
-No hay subida desde el panel: las imágenes son archivos estáticos.
+Hay dos orígenes:
 
 ```
 public/images/properties/<piso>/          fotos del piso y plano.jpg
 public/images/rooms/<piso>/habitacion-N/  fotos de la habitación (1.jpg, 2.jpg...)
+storage/uploads/                          fotos subidas desde el panel (nombre UUID)
 ```
 
-Las rutas están en `photos` dentro de `prisma/seed-data.ts`. La primera foto de un piso es la que aparece en la tarjeta de la home. Si sustituyes un archivo por otro con el mismo nombre no necesitas tocar la base de datos; si añades fotos nuevas, añade su ruta al seed y ejecuta `npm run db:seed`. `next/image` las sirve optimizadas en WebP y con carga diferida.
+Las rutas se guardan en `photos` de cada piso y habitación. La primera es la portada: en la home se usa la del piso. Las fotos subidas se sirven mediante la ruta `/pisos/uploads/[file]` y `next/image` las entrega optimizadas en WebP con carga diferida.
+
+`storage/uploads` debe ser escribible por el usuario `roomrental`. `deploy/setup.sh` crea la carpeta con los permisos correctos y `deploy/room-rental.service` la incluye en `ReadWritePaths`. Para copias de seguridad, incluye también esta carpeta además de PostgreSQL.
 
 ## API
 
@@ -248,8 +270,8 @@ tailscale status
 En tu copia local tienes `.env.server` (no está en git) con la contraseña real de la base de datos, un `JWT_SECRET` y la contraseña inicial del administrador. Súbelo al servidor y clona el repositorio:
 
 ```bash
-scp .env.server picaderos@192.168.0.200:/tmp/env.server
-ssh picaderos@192.168.0.200
+scp .env.server picaderos@100.67.36.99:/tmp/env.server
+ssh picaderos@100.67.36.99
 ```
 
 Ya en el servidor:
@@ -270,7 +292,7 @@ El argumento de URL del repositorio solo es necesario si la carpeta `/var/www/ro
 2. Clona el repositorio o actualiza el existente (`git pull --ff-only`).
 3. Prepara `.env`: si no existe, lo crea con contraseñas aleatorias para la base de datos, `JWT_SECRET` y el administrador. Si ya existe, lo respeta.
 4. Crea el rol y la base de datos de PostgreSQL si no existen y sincroniza la contraseña del rol con la de `DATABASE_URL`. En producción el rol se crea sin `CREATEDB`.
-5. Instala dependencias (`npm ci --legacy-peer-deps`), genera el cliente de Prisma (`prisma generate`), aplica migraciones (`prisma migrate deploy`), ejecuta el seed y compila (`npm run build`), todo como usuario `roomrental`.
+5. Instala dependencias (`npm ci --legacy-peer-deps`), genera el cliente de Prisma (`prisma generate`), aplica migraciones (`prisma migrate deploy`), ejecuta el seed, compila (`npm run build`) y prepara `storage/uploads` para las fotos subidas, todo como usuario `roomrental`.
 6. Instala y arranca el servicio systemd `room-rental` y comprueba que `http://127.0.0.1:3005/pisos` responde.
 7. Obtiene el nombre de la máquina en Tailscale con `tailscale status --json`. Si el certificado TLS existente `/etc/ssl/tailscale/<hostname>.crt` y `.key` falta o caduca en menos de 30 días, lo solicita con `tailscale cert`; si ya es válido, lo reutiliza. En este servidor ya existe un certificado válido para el hostname, compartido con WordPress.
 8. Instala `/etc/nginx/snippets/room-rental-locations.conf` con los `location` de `/pisos`. Si encuentra un `server` HTTPS para el hostname, le inserta el `include` (de forma idempotente y con copia de seguridad); si no existe, crea un `server` propio. Valida con `nginx -t` y recarga NGINX. El resto de sitios de NGINX no se toca.
@@ -383,7 +405,7 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`. Las sesiones abi
 
 ### Copias de seguridad
 
-Las solicitudes están en PostgreSQL:
+Los datos (pisos, habitaciones, solicitudes) están en PostgreSQL:
 
 ```bash
 sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
@@ -395,7 +417,11 @@ Una copia completa de la base de datos:
 sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
 ```
 
-El resto de los datos (pisos, habitaciones, fotos) está en el código, así que se recupera desde git y el seed.
+Los datos de pisos y habitaciones ya editados están en PostgreSQL. Las fotos subidas desde el panel están en `storage/uploads`; incluye esa carpeta en las copias de seguridad:
+
+```bash
+sudo tar -C /var/www/room-rental -czf storage-uploads-$(date +%F).tar.gz storage/uploads
+```
 
 ### Añadir otra aplicación al mismo servidor
 
@@ -420,7 +446,7 @@ Antes de elegir un puerto, comprueba que esté libre con `ss -tlnp`.
 | --- | --- |
 | `setup.sh` acaba en «La aplicacion no responde» | `journalctl -u room-rental -n 50`; revisa `.env` y el puerto 3005. |
 | El build falla con «can't reach database» | `DATABASE_URL` en `/var/www/room-rental/.env` y `systemctl status postgresql`. |
-| Error `EROFS` en el journal | Añade la ruta afectada a `ReadWritePaths` en `room-rental.service` y ejecuta `systemctl daemon-reload`; `setup.sh` ya crea `.next/cache` y `.next/server`. |
+| Error `EROFS` en el journal | Añade la ruta afectada a `ReadWritePaths` en `room-rental.service` y ejecuta `systemctl daemon-reload`; `setup.sh` ya crea `.next/cache`, `.next/server` y `storage/uploads`. |
 | El panel devuelve «No autorizado» siempre | `JWT_SECRET` en `.env` (mínimo 32 caracteres) y reinicia `room-rental`. |
 | El navegador no abre `https://<nombre>.ts.net` | Que el dispositivo esté conectado a Tailscale, `tailscale status`, `sudo nginx -t`, `systemctl status nginx` y `sudo journalctl -u nginx -n 50`. |
 | `nginx -t` falla al ejecutar `setup.sh` | Revisa el error que muestra; el script restaura la configuración anterior y no recarga. |

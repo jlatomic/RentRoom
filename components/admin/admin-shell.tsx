@@ -9,7 +9,7 @@ import { withBasePath } from "@/lib/site";
 
 const links = [
   { href: "/admin/dashboard", label: "Dashboard" },
-  { href: "/admin/rooms", label: "Habitaciones" },
+  { href: "/admin/rooms", label: "Pisos y habitaciones" },
   { href: "/admin/leads", label: "Solicitudes" },
 ];
 

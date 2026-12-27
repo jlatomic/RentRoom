@@ -2,7 +2,7 @@
 
 La aplicación Next.js se publica bajo el `basePath` **`/pisos`**. Todas las rutas de este documento incluyen ese prefijo. En local la base es `http://localhost:3000/pisos`; en producción, `https://<nombre-tailscale>/pisos`.
 
-Todas las rutas devuelven y aceptan JSON. Los nombres de los campos coinciden con los del modelo de datos (`prisma/schema.prisma`).
+Las rutas de datos devuelven y aceptan JSON. Las subidas de fotos usan `multipart/form-data`. Los nombres de los campos coinciden con los del modelo de datos (`prisma/schema.prisma`).
 
 ## Autenticación
 
@@ -39,7 +39,7 @@ Errores: `400` (campos inválidos, con `fields`), `401` (credenciales incorrecta
 
 ### POST /pisos/api/leads
 
-Crea una solicitud (`Lead`) con estado `PENDING` para una habitación disponible.
+Crea una solicitud (`Lead`) con estado `PENDING` para una habitación con `is_available` a `true`. Si la habitación tiene una fecha `available_from` futura, la solicitud se admite igualmente: la fecha es informativa y la habitación sigue admitiendo personas interesadas.
 
 Petición:
 
@@ -78,8 +78,12 @@ Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email vá
 | Ruta | Método | Descripción |
 | --- | --- | --- |
 | `/pisos/api/admin/stats` | GET | Métricas del dashboard. |
-| `/pisos/api/admin/rooms` | GET | Habitaciones agrupadas por piso. |
+| `/pisos/api/admin/rooms` | GET | Catálogo completo: pisos con sus habitaciones y fotos. |
 | `/pisos/api/admin/leads` | GET | Solicitudes, la más reciente primero. |
+| `/pisos/api/admin/properties/[id]` | PATCH | Edita los datos de un piso. |
+| `/pisos/api/admin/rooms/[id]` | PATCH | Edita los datos de una habitación, incluida su fecha de disponibilidad. |
+| `/pisos/api/admin/properties/[id]/photos` | POST / PATCH | Sube fotos o reordena/elimina las del piso. |
+| `/pisos/api/admin/rooms/[id]/photos` | POST / PATCH | Sube fotos o reordena/elimina las de la habitación. |
 | `/pisos/api/rooms/[id]/availability` | PATCH | Marca o desmarca la disponibilidad de una habitación. |
 | `/pisos/api/leads/[id]/status` | PATCH | Cambia el estado de una solicitud. |
 
@@ -106,13 +110,83 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
   {
     "id": "uuid",
     "title": "Delicias Derecha",
+    "address": "Calle Ejemplo 1",
     "city": "Madrid",
+    "postal_code": "28001",
+    "description": "Piso exterior con seis habitaciones.",
+    "common_amenities": ["Cocina equipada", "Lavadora"],
+    "house_rules": "No fumar en el piso.",
+    "photos": ["/images/properties/delicias-derecha/salon.jpg"],
     "rooms": [
-      { "id": "uuid", "name": "Habitación 1", "monthly_price": 430, "size_sqm": 8, "is_available": true }
+      {
+        "id": "uuid",
+        "name": "Habitación 1",
+        "description": "Habitación exterior muy luminosa.",
+        "monthly_price": 430,
+        "size_sqm": 8,
+        "features": ["Cama individual", "Exterior"],
+        "is_available": true,
+        "available_from": "2027-02-01",
+        "photos": ["/images/rooms/delicias-derecha/habitacion-1/1.jpg"]
+      }
     ]
   }
 ]
 ```
+
+### PATCH /pisos/api/admin/properties/[id]
+
+Actualiza los datos del piso. Campos obligatorios: `title`. Campos opcionales: `address`, `city`, `postal_code`, `description`, `common_amenities` (array de strings, máximo 30) y `house_rules`.
+
+Petición:
+
+```json
+{
+  "title": "Delicias Derecha",
+  "address": "Calle Ejemplo 1",
+  "city": "Madrid",
+  "postal_code": "28001",
+  "description": "Piso exterior con seis habitaciones.",
+  "common_amenities": ["Cocina equipada", "Lavadora"],
+  "house_rules": "No fumar en el piso."
+}
+```
+
+Respuesta `200`: `{ "id": "uuid" }`. Errores: `400` con `fields`, `404`.
+
+### PATCH /pisos/api/admin/rooms/[id]
+
+Actualiza una habitación. Campos: `name`, `description`, `monthly_price`, `size_sqm`, `features` (array de strings, máximo 30), `is_available`, `available_from` (`AAAA-MM-DD` o `null`).
+
+```json
+{
+  "name": "Habitación 1",
+  "description": "Habitación exterior muy luminosa.",
+  "monthly_price": 430,
+  "size_sqm": 8,
+  "features": ["Cama individual", "Exterior"],
+  "is_available": true,
+  "available_from": "2027-02-01"
+}
+```
+
+`available_from` se muestra en la web como «Disponible desde». Si la habitación tiene `is_available` a `true`, se puede solicitar aunque la fecha sea futura.
+
+Respuesta `200`: `{ "id": "uuid" }`. Errores: `400` con `fields` (precio, superficie, fecha, etc.), `404`.
+
+### Fotos de pisos y habitaciones
+
+`POST /pisos/api/admin/properties/[id]/photos` y `POST /pisos/api/admin/rooms/[id]/photos`
+
+Sube una o varias fotos mediante `multipart/form-data` con el campo `files`. Formatos admitidos: JPG, PNG y WebP, máximo 10 MB por foto y 10 fotos por petición. La respuesta es `{ "photos": ["/uploads/uuid.jpg"] }`, con las fotos nuevas añadidas al final.
+
+`PATCH /pisos/api/admin/properties/[id]/photos` y `PATCH /pisos/api/admin/rooms/[id]/photos`
+
+Recibe `{ "photos": ["/images/...", "/uploads/uuid.jpg"] }`. Solo se permiten rutas que ya pertenezcan a la ficha. Sirve para reordenar, eliminar y definir la portada: **la primera foto de la lista es la foto de portada o perfil**. Las fotos subidas que se quitan de la lista se borran de `storage/uploads`; las fotos originales de `public/images` no se borran del disco.
+
+Respuesta `200`: `{ "photos": [...] }`. Errores: `400` (lista inválida, archivo no permitido o demasiado grande), `401`, `404`.
+
+Las fotos subidas se sirven públicamente en `/pisos/uploads/[file]`.
 
 ### GET /pisos/api/admin/leads
 
@@ -168,6 +242,23 @@ curl -s http://127.0.0.1:3005/pisos/api/admin/stats -H "Authorization: Bearer $T
 curl -s -X PATCH http://127.0.0.1:3005/pisos/api/rooms/<uuid>/availability \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"is_available":false}'
+
+# Editar una habitación y su fecha de disponibilidad
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid> \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Habitación 1","description":"Habitación exterior.","monthly_price":430,"size_sqm":8,"features":["Exterior"],"is_available":true,"available_from":"2027-02-01"}'
+
+# Subir una foto
+curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid>/photos \
+  -H "Authorization: Bearer $TOKEN" \
+  -F 'files=@foto.jpg'
+
+# Poner una foto como portada (la primera de la lista)
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid>/photos \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"photos":["/uploads/<archivo>.jpg","/images/rooms/.../1.jpg"]}'
 
 # Enviar una solicitud
 curl -s -X POST http://127.0.0.1:3005/pisos/api/leads \

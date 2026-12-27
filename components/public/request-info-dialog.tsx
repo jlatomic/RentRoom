@@ -5,7 +5,7 @@ import { useId, useRef, useState, useEffect, type FormEvent, type MouseEvent } f
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { inputAria, inputClasses } from "@/components/ui/styles";
-import { formatPrice } from "@/lib/format";
+import { formatDay, formatPrice } from "@/lib/format";
 import { withBasePath } from "@/lib/site";
 import { today, validateLeadForm, type FieldErrors, type LeadFormValues } from "@/lib/validation";
 
@@ -26,9 +26,16 @@ type RequestInfoDialogProps = {
   roomName: string;
   propertyTitle: string;
   price: number;
+  availableFrom?: string | null;
 };
 
-export function RequestInfoDialog({ roomId, roomName, propertyTitle, price }: RequestInfoDialogProps) {
+export function RequestInfoDialog({
+  roomId,
+  roomName,
+  propertyTitle,
+  price,
+  availableFrom = null,
+}: RequestInfoDialogProps) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const confirmationRef = useRef<HTMLParagraphElement>(null);
@@ -173,6 +180,12 @@ export function RequestInfoDialog({ roomId, roomName, propertyTitle, price }: Re
             <p className="rounded-xl bg-slate-50 p-3 text-slate-700">
               Renta mensual: <strong className="text-slate-900">{formatPrice(price)}</strong>. Cuéntanos cuándo te
               gustaría entrar y te responderemos por email o teléfono.
+              {availableFrom ? (
+                <>
+                  {" "}
+                  Disponible desde el <strong className="text-slate-900">{formatDay(availableFrom)}</strong>.
+                </>
+              ) : null}
             </p>
 
             <Field id={fieldId("full_name")} label="Nombre" error={errors.full_name}>

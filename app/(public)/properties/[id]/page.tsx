@@ -6,7 +6,7 @@ import { Gallery } from "@/components/public/gallery";
 import { RoomCard } from "@/components/public/room-card";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeftIcon, CheckIcon, MapPinIcon } from "@/components/ui/icons";
-import { formatPrice } from "@/lib/format";
+import { formatDay, formatPrice } from "@/lib/format";
 import { getPropertyDetail } from "@/lib/queries";
 import { isUuid } from "@/lib/validation";
 
@@ -77,42 +77,48 @@ export default async function PropertyPage({ params }: PageProps<"/properties/[i
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex flex-col gap-10">
-          <section aria-labelledby="descripcion-title">
-            <h2 id="descripcion-title" className="text-2xl font-semibold text-slate-900">
-              Descripción
-            </h2>
-            <p className="mt-3 text-slate-700">{property.description}</p>
-          </section>
+          {property.description ? (
+            <section aria-labelledby="descripcion-title">
+              <h2 id="descripcion-title" className="text-2xl font-semibold text-slate-900">
+                Descripción
+              </h2>
+              <p className="mt-3 text-slate-700">{property.description}</p>
+            </section>
+          ) : null}
 
-          <section aria-labelledby="servicios-title">
-            <h2 id="servicios-title" className="text-2xl font-semibold text-slate-900">
-              Servicios
-            </h2>
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {property.common_amenities.map((amenity) => (
-                <li key={amenity}>
-                  <Badge tone="brand">
-                    <CheckIcon className="size-4" />
-                    {amenity}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {property.common_amenities.length > 0 ? (
+            <section aria-labelledby="servicios-title">
+              <h2 id="servicios-title" className="text-2xl font-semibold text-slate-900">
+                Servicios
+              </h2>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {property.common_amenities.map((amenity) => (
+                  <li key={amenity}>
+                    <Badge tone="brand">
+                      <CheckIcon className="size-4" />
+                      {amenity}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
-          <section aria-labelledby="normas-title">
-            <h2 id="normas-title" className="text-2xl font-semibold text-slate-900">
-              Normas de la casa
-            </h2>
-            <ul className="mt-3 flex flex-col gap-2 text-slate-700">
-              {houseRules.map((rule) => (
-                <li key={rule} className="flex gap-2">
-                  <CheckIcon className="mt-1 size-5 shrink-0 text-brand-600" />
-                  <span>{rule}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {houseRules.length > 0 ? (
+            <section aria-labelledby="normas-title">
+              <h2 id="normas-title" className="text-2xl font-semibold text-slate-900">
+                Normas de la casa
+              </h2>
+              <ul className="mt-3 flex flex-col gap-2 text-slate-700">
+                {houseRules.map((rule) => (
+                  <li key={rule} className="flex gap-2">
+                    <CheckIcon className="mt-1 size-5 shrink-0 text-brand-600" />
+                    <span>{rule}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </div>
 
         <aside>
@@ -129,8 +135,15 @@ export default async function PropertyPage({ params }: PageProps<"/properties/[i
                     className="flex min-h-12 items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-slate-50"
                   >
                     <span className="font-medium text-slate-900">{room.name}</span>
-                    <span className={room.is_available ? "font-semibold text-brand-700" : "text-slate-500"}>
-                      {room.is_available ? `${formatPrice(room.monthly_price)}/mes` : "No disponible"}
+                    <span className="text-right">
+                      <span className={room.is_available ? "block font-semibold text-brand-700" : "block text-slate-500"}>
+                        {room.is_available ? `${formatPrice(room.monthly_price)}/mes` : "No disponible"}
+                      </span>
+                      {room.available_from ? (
+                        <span className="block text-sm text-slate-600">
+                          {room.is_available ? "Desde" : "Prevista"} {formatDay(room.available_from)}
+                        </span>
+                      ) : null}
                     </span>
                   </a>
                 </li>

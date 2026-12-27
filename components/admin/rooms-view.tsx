@@ -3,62 +3,72 @@
 import { useState } from "react";
 
 import { ErrorNotice, LoadingBlock, Notice } from "@/components/admin/admin-state";
-import { apiFetch, errorMessage, useApi } from "@/lib/admin-api";
-import { formatPrice } from "@/lib/format";
-import type { AdminPropertyRooms, AdminRoom } from "@/lib/types";
+import { PropertyEditor } from "@/components/admin/property-editor";
+import { RoomEditor } from "@/components/admin/room-editor";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useApi } from "@/lib/admin-api";
+import { formatDay, formatPrice } from "@/lib/format";
+import type { AdminPropertyRooms } from "@/lib/types";
 
 type NoticeState = { tone: "success" | "error"; text: string } | null;
 
 export function RoomsView() {
-  const { data, error, loading, reload } = useApi<AdminPropertyRooms[]>("/api/admin/rooms");
-  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
-  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const { data, error, loading, reload, updateData } = useApi<AdminPropertyRooms[]>("/api/admin/rooms");
+  const [editingProperty, setEditingProperty] = useState<string | null>(null);
+  const [editingRoom, setEditingRoom] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeState>(null);
 
-  function isAvailable(room: AdminRoom): boolean {
-    return typeof overrides[room.id] === "boolean" ? overrides[room.id] : room.is_available;
+  function closeEditors() {
+    setEditingProperty(null);
+    setEditingRoom(null);
   }
 
-  async function toggleRoom(group: AdminPropertyRooms, room: AdminRoom) {
-    const next = !isAvailable(room);
+  function handleSaved(text: string) {
+    setNotice({ tone: "success", text });
+    closeEditors();
+    reload();
+  }
 
+  function toggleProperty(propertyId: string) {
     setNotice(null);
-    setOverrides((current) => ({ ...current, [room.id]: next }));
-    setPending((current) => ({ ...current, [room.id]: true }));
-
-    try {
-      await apiFetch(`/api/rooms/${room.id}/availability`, {
-        method: "PATCH",
-        body: { is_available: next },
-      });
-      setNotice({
-        tone: "success",
-        text: `${room.name} de ${group.title} marcada como ${next ? "disponible" : "no disponible"}.`,
-      });
-    } catch (cause) {
-      setOverrides((current) => {
-        const nextOverrides = { ...current };
-        delete nextOverrides[room.id];
-        return nextOverrides;
-      });
-      setNotice({ tone: "error", text: errorMessage(cause) });
-    } finally {
-      setPending((current) => {
-        const nextPending = { ...current };
-        delete nextPending[room.id];
-        return nextPending;
-      });
-    }
+    setEditingProperty((current) => (current === propertyId ? null : propertyId));
   }
 
-  if (loading) return <LoadingBlock label="Cargando habitaciones" />;
+  function toggleRoom(roomId: string) {
+    setNotice(null);
+    setEditingRoom((current) => (current === roomId ? null : roomId));
+  }
+
+  function updatePropertyPhotos(propertyId: string, photos: string[]) {
+    updateData(
+      (current) =>
+        current?.map((property) => (property.id === propertyId ? { ...property, photos } : property)) ?? null,
+    );
+  }
+
+  function updateRoomPhotos(propertyId: string, roomId: string, photos: string[]) {
+    updateData(
+      (current) =>
+        current?.map((property) =>
+          property.id === propertyId
+            ? {
+                ...property,
+                rooms: property.rooms.map((room) => (room.id === roomId ? { ...room, photos } : room)),
+              }
+            : property,
+        ) ?? null,
+    );
+  }
+
+  if (loading) return <LoadingBlock label="Cargando pisos y habitaciones" />;
   if (error || !data) {
     return <ErrorNotice message={error ?? "No hay datos disponibles."} onRetry={reload} />;
   }
 
   const totalRooms = data.reduce((count, group) => count + group.rooms.length, 0);
   const totalAvailable = data.reduce(
-    (count, group) => count + group.rooms.filter((room) => isAvailable(room)).length,
+    (count, group) => count + group.rooms.filter((room) => room.is_available).length,
     0,
   );
 
@@ -66,11 +76,11 @@ export function RoomsView() {
     <section aria-labelledby="rooms-title" className="flex flex-col gap-6">
       <div>
         <h1 id="rooms-title" className="text-3xl font-bold text-slate-900">
-          Habitaciones
+          Pisos y habitaciones
         </h1>
         <p className="mt-2 text-slate-600">
-          {totalAvailable} de {totalRooms} habitaciones disponibles. Usa los interruptores para marcar o desmarcar la
-          disponibilidad.
+          {totalAvailable} de {totalRooms} habitaciones disponibles. Edita descripciones, precios, fechas de
+          disponibilidad y fotos desde cada ficha.
         </p>
       </div>
 
@@ -83,57 +93,89 @@ export function RoomsView() {
       ) : (
         <ul className="flex flex-col gap-6">
           {data.map((group) => {
-            const available = group.rooms.filter((room) => isAvailable(room)).length;
+            const available = group.rooms.filter((room) => room.is_available).length;
+            const editingThisProperty = editingProperty === group.id;
             return (
               <li key={group.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="border-b border-slate-200 bg-slate-50 px-5 py-4">
-                  <h2 className="text-xl font-semibold text-slate-900">{group.title}</h2>
-                  <p className="mt-1 text-slate-600">
-                    {group.city ? `${group.city} · ` : ""}
-                    {available} de {group.rooms.length} disponibles
-                  </p>
+                <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold text-slate-900">{group.title}</h2>
+                    <p className="mt-1 text-slate-600">
+                      {group.city ? `${group.city} · ` : ""}
+                      {available} de {group.rooms.length} disponibles
+                    </p>
+                    {group.description ? (
+                      <p className="mt-1 max-w-4xl text-slate-600 line-clamp-2">{group.description}</p>
+                    ) : null}
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => toggleProperty(group.id)}
+                    data-testid={`edit-property-${group.id}`}
+                  >
+                    {editingThisProperty ? "Cerrar edición del piso" : "Editar piso"}
+                  </Button>
                 </div>
+
+                {editingThisProperty ? (
+                  <div className="border-b border-slate-200 p-4 sm:p-5">
+                    <PropertyEditor
+                      key={group.id}
+                      property={group}
+                      onSaved={() => handleSaved(`Piso «${group.title}» guardado.`)}
+                      onCancel={() => setEditingProperty(null)}
+                      onPhotosChange={(photos) => updatePropertyPhotos(group.id, photos)}
+                    />
+                  </div>
+                ) : null}
 
                 {group.rooms.length === 0 ? (
                   <p className="px-5 py-4 text-slate-600">Este piso todavía no tiene habitaciones.</p>
                 ) : (
                   <ul className="divide-y divide-slate-200">
                     {group.rooms.map((room) => {
-                      const roomAvailable = isAvailable(room);
-                      const isPending = Boolean(pending[room.id]);
+                      const editingThisRoom = editingRoom === room.id;
                       return (
-                        <li key={room.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                          <div>
-                            <p className="font-semibold text-slate-900">{room.name}</p>
-                            <p className="text-slate-600">
-                              {formatPrice(room.monthly_price)}/mes · {room.size_sqm} m²
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <span
-                              className={
-                                roomAvailable
-                                  ? "font-semibold text-brand-700"
-                                  : "font-semibold text-slate-600"
-                              }
+                        <li key={room.id} className="px-5 py-4">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold text-slate-900">{room.name}</p>
+                                <Badge tone={room.is_available ? "success" : "neutral"}>
+                                  {room.is_available ? "Disponible" : "No disponible"}
+                                </Badge>
+                              </div>
+                              <p className="mt-1 text-slate-600">
+                                {formatPrice(room.monthly_price)}/mes · {room.size_sqm} m²
+                                {room.available_from
+                                  ? ` · ${room.is_available ? "Disponible desde" : "Fecha prevista"}: ${formatDay(room.available_from)}`
+                                  : ""}
+                              </p>
+                              {room.description ? (
+                                <p className="mt-1 max-w-3xl text-slate-600 line-clamp-2">{room.description}</p>
+                              ) : null}
+                            </div>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => toggleRoom(room.id)}
+                              data-testid={`edit-room-${room.id}`}
                             >
-                              {roomAvailable ? "Disponible" : "No disponible"}
-                            </span>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={roomAvailable}
-                              aria-label={`Disponibilidad de ${room.name} en ${group.title}`}
-                              disabled={isPending}
-                              onClick={() => toggleRoom(group, room)}
-                              className={[
-                                "inline-flex h-8 w-14 shrink-0 items-center rounded-full px-1 transition-colors disabled:cursor-wait disabled:opacity-60",
-                                roomAvailable ? "justify-end bg-brand-600" : "justify-start bg-slate-400",
-                              ].join(" ")}
-                            >
-                              <span className="size-6 rounded-full bg-white shadow" />
-                            </button>
+                              {editingThisRoom ? "Cerrar edición" : "Editar habitación"}
+                            </Button>
                           </div>
+
+                          {editingThisRoom ? (
+                            <RoomEditor
+                              key={room.id}
+                              room={room}
+                              propertyTitle={group.title}
+                              onSaved={() => handleSaved(`Habitación «${room.name}» guardada.`)}
+                              onCancel={() => setEditingRoom(null)}
+                              onPhotosChange={(photos) => updateRoomPhotos(group.id, room.id, photos)}
+                            />
+                          ) : null}
                         </li>
                       );
                     })}

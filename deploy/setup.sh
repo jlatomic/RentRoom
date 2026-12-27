@@ -193,7 +193,8 @@ run_as_app npx prisma db seed
 
 log "Compilando la aplicacion (next build)"
 run_as_app npm run build
-install -d -o "$APP_USER" -g "$APP_USER" -m 750 "$APP_DIR/.next/cache" "$APP_DIR/.next/server"
+install -d -o "$APP_USER" -g "$APP_USER" -m 750 \
+  "$APP_DIR/.next/cache" "$APP_DIR/.next/server" "$APP_DIR/storage/uploads"
 
 log "Instalando y arrancando el servicio systemd"
 install -m 644 "$APP_DIR/deploy/room-rental.service" "/etc/systemd/system/${SERVICE_NAME}.service"

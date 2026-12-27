@@ -20,6 +20,7 @@ function toRoomView(room: Room): RoomView {
     size_sqm: room.size_sqm,
     features: room.features,
     is_available: room.is_available,
+    available_from: room.available_from ? room.available_from.toISOString().slice(0, 10) : null,
     photos: room.photos,
   };
 }
