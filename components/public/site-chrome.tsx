@@ -1,17 +1,15 @@
-import Link from "next/link";
-
-import { SITE_NAME, SITE_TAGLINE } from "@/lib/site";
+import { SITE_NAME, SITE_TAGLINE, withBasePath } from "@/lib/site";
 
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-        <Link
-          href="/"
+        <a
+          href={withBasePath("/")}
           className="flex min-h-11 items-center rounded-lg text-xl font-bold text-brand-700 hover:text-brand-600"
         >
           {SITE_NAME}
-        </Link>
+        </a>
         <p className="hidden text-slate-600 sm:block">{SITE_TAGLINE}</p>
       </div>
     </header>

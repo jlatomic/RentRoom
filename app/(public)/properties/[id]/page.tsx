@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { Gallery } from "@/components/public/gallery";
@@ -8,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeftIcon, CheckIcon, MapPinIcon } from "@/components/ui/icons";
 import { formatDay, formatPrice } from "@/lib/format";
 import { getPropertyDetail } from "@/lib/queries";
+import { withBasePath } from "@/lib/site";
 import { isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -40,13 +40,13 @@ export default async function PropertyPage({ params }: PageProps<"/properties/[i
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
-      <Link
-        href="/"
+      <a
+        href={withBasePath("/")}
         className="inline-flex min-h-11 items-center gap-2 rounded-lg font-semibold text-slate-700 hover:text-brand-700"
       >
         <ArrowLeftIcon className="size-5" />
         Todos los pisos
-      </Link>
+      </a>
 
       <header className="mt-4">
         <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">{property.title}</h1>

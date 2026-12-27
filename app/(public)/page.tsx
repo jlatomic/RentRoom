@@ -1,3 +1,4 @@
+import { HomeRefresh } from "@/components/public/home-refresh";
 import { PropertyCard } from "@/components/public/property-card";
 import { listPropertySummaries } from "@/lib/queries";
 
@@ -8,6 +9,7 @@ export default async function HomePage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+      <HomeRefresh />
       <section className="max-w-2xl">
         <p className="font-semibold text-brand-700">Pisos compartidos</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-5xl">
