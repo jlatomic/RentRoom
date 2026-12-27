@@ -50,12 +50,24 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
     throw new ApiError(401, "Sesión caducada. Vuelve a iniciar sesión.");
   }
 
-  const payload = (await response.json().catch(() => null)) as (T & ApiBody) | null;
+  const contentType = response.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json")
+    ? ((await response.json().catch(() => null)) as (T & ApiBody) | null)
+    : null;
 
   if (!response.ok) {
-    throw new ApiError(response.status, payload?.error ?? "Error inesperado.", payload?.fields ?? {});
+    const fallback =
+      response.status === 413
+        ? "La subida es demasiado grande. Prueba con menos fotos o con fotos más pequeñas."
+        : response.status === 504
+          ? "La subida ha tardado demasiado. Inténtalo de nuevo."
+          : "Error inesperado.";
+    throw new ApiError(response.status, payload?.error ?? fallback, payload?.fields ?? {});
   }
 
+  if (!payload) {
+    throw new ApiError(response.status, "La respuesta del servidor no es válida.");
+  }
   return payload as T;
 }
 

@@ -195,6 +195,7 @@ Los datos ya existentes se editan desde el panel (`/pisos/admin/rooms`). Cambiar
 Las fotos se gestionan desde la sección **Pisos y habitaciones**:
 
 - Se pueden subir fotos JPG, PNG o WebP (máximo 10 MB por foto y 10 fotos por subida).
+- El snippet de NGINX admite hasta 120 MB por petición para las subidas de `/pisos/`.
 - La primera foto de cada piso o habitación es la **foto de portada o perfil**. Se puede cambiar con **Usar como portada** o reordenando las fotos.
 - Cada foto se puede sustituir por otra o eliminar. Los cambios de fotos se guardan al momento.
 - Las fotos subidas se guardan en `storage/uploads` y se sirven bajo `/pisos/uploads/...`; no se guardan en git.
