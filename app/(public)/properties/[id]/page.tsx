@@ -75,7 +75,7 @@ export default async function PropertyPage({ params }: PageProps<"/properties/[i
         />
       </div>
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex flex-col gap-10">
           {property.description ? (
             <section aria-labelledby="descripcion-title">
@@ -134,9 +134,15 @@ export default async function PropertyPage({ params }: PageProps<"/properties/[i
                     href={`#habitacion-${room.id}`}
                     className="flex min-h-12 items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-slate-50"
                   >
-                    <span className="font-medium text-slate-900">{room.name}</span>
-                    <span className="text-right">
-                      <span className={room.is_available ? "block font-semibold text-brand-700" : "block text-slate-500"}>
+                    <span className="whitespace-nowrap font-medium text-slate-900">{room.name}</span>
+                    <span className="min-w-0 text-right">
+                      <span
+                        className={
+                          room.is_available
+                            ? "block whitespace-nowrap font-semibold text-brand-700"
+                            : "block whitespace-nowrap text-slate-500"
+                        }
+                      >
                         {room.is_available ? `${formatPrice(room.monthly_price)}/mes` : "No disponible"}
                       </span>
                       {room.available_from ? (
