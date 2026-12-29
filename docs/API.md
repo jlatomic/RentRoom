@@ -87,6 +87,11 @@ Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email vá
 | `/pisos/api/admin/rooms/[id]/photos` | POST / PATCH | Sube fotos o reordena/elimina las de la habitación. |
 | `/pisos/api/rooms/[id]/availability` | PATCH | Marca o desmarca la disponibilidad de una habitación. |
 | `/pisos/api/leads/[id]/status` | PATCH | Cambia el estado de una solicitud. |
+| `/pisos/api/admin/backups` | GET / PUT | Estado, lista de copias y configuración de las copias de seguridad. |
+| `/pisos/api/admin/backups/status` | GET | Estado del agente de copias, para sondear. |
+| `/pisos/api/admin/backups/test` | POST | Prueba la conexión con el destino de copias. |
+| `/pisos/api/admin/backups/run` | POST | Lanza una copia manual. |
+| `/pisos/api/admin/backups/restore` | POST | Restaura una copia del destino actual. |
 
 Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión." }` si el token falta, es inválido o ha caducado.
 
@@ -272,6 +277,105 @@ Petición: `{ "status": "CONTACTED" }` (valores: `PENDING`, `CONTACTED`, `DISCAR
 Respuesta `200`: `{ "id": "uuid", "status": "CONTACTED" }`
 Errores: `400` (estado inválido), `404` (solicitud no encontrada).
 
+### Copias de seguridad
+
+Estas rutas hablan con el agente local `room-rental-backup-agent` (`127.0.0.1:3010`), que es quien ejecuta las copias y las restauraciones. Si el agente no está configurado o no responde, devuelven `503`; si ya hay una copia o restauración en curso, `409`.
+
+#### GET /pisos/api/admin/backups
+
+Devuelve el estado (`config`, `state`, `next_run_at`, `timezone`, `mode`, `storage`) y la lista de copias del destino actual:
+
+```json
+{
+  "config": {
+    "schedule": { "enabled": true, "frequency": "daily", "time": "03:30", "weekday": 1, "day_of_month": 1 },
+    "retention": 30,
+    "destination": { "host": "", "port": 22, "user": "", "remote_dir": "", "password_set": false }
+  },
+  "state": {
+    "running": null,
+    "progress": "",
+    "lastBackup": {
+      "at": "2026-12-29T11:22:06.059Z",
+      "ok": true,
+      "message": "Copia completada: ...",
+      "backup": "room-rental-20261229-122206",
+      "trigger": "programada"
+    },
+    "lastRestore": null
+  },
+  "next_run_at": "2026-12-30T02:30:00.000Z",
+  "timezone": "Europe/Madrid",
+  "mode": "local",
+  "storage": "/var/backups/room-rental (local)",
+  "server_time": "2026-12-29T11:22:26.000Z",
+  "backups": [
+    {
+      "name": "room-rental-20261229-122206",
+      "created_at": "2026-12-29T11:22:06.059Z",
+      "size_bytes": 416434359,
+      "uploaded_files": 134,
+      "source": "local"
+    }
+  ],
+  "backups_error": null
+}
+```
+
+- `state.running` es `null`, `"backup"` o `"restore"`.
+- `backups` procede del destino configurado (`source: "local"` o `"remote"`). Si no se puede listar, `backups_error` indica el motivo.
+- La contraseña SSH nunca se devuelve; `password_set` indica si hay una guardada.
+
+#### PUT /pisos/api/admin/backups
+
+Guarda la configuración. Acepta un objeto con la misma forma que `config` (sin `password_set`):
+
+```json
+{
+  "schedule": { "enabled": true, "frequency": "weekly", "time": "04:15", "weekday": 5, "day_of_month": 1 },
+  "retention": 14,
+  "destination": {
+    "host": "backup.example.com",
+    "port": 22,
+    "user": "copias",
+    "password": "contraseña SSH",
+    "remote_dir": "/srv/copias/pisos"
+  }
+}
+```
+
+- `frequency`: `daily`, `weekly` o `monthly`.
+- `time`: `HH:MM` en hora de España (`Europe/Madrid`).
+- `weekday`: 1 (lunes) a 7 (domingo); se usa con `weekly`.
+- `day_of_month`: 1 a 31; se usa con `monthly`. Si el mes es más corto, se hace el último día.
+- `retention`: número de copias a conservar, entre 1 y 365. Tras cada copia se borran las más antiguas que sobren.
+- `destination.host` vacío significa destino local (`/var/backups/room-rental`); en ese caso se limpian usuario, contraseña y carpeta remota.
+- Con destino remoto, `user`, `password` y `remote_dir` (ruta absoluta) son obligatorios. Si `password` se omite o va vacío, se conserva la contraseña guardada.
+
+Respuesta `200` con el estado actualizado (igual que `GET` pero sin `backups`). Errores: `400` (validación), `409` (operación en curso), `503` (agente no disponible).
+
+#### GET /pisos/api/admin/backups/status
+
+Igual que `GET /api/admin/backups` pero sin la lista de copias; sirve para sondear el estado mientras se ejecuta una copia o una restauración. Respuesta `200` con `config`, `state`, `next_run_at`, `timezone`, `mode`, `storage` y `server_time`.
+
+#### POST /pisos/api/admin/backups/test
+
+Prueba el destino con la configuración enviada en el cuerpo (misma forma que el `PUT`; la contraseña es opcional si ya está guardada). En destino local comprueba que el directorio es escribible; en remoto conecta por SSH/SFTP, crea la carpeta si hace falta y escribe un archivo de prueba.
+
+Respuesta `200`: `{ "ok": true, "message": "Conexión correcta con ..." }`. Errores: `400` (configuración inválida), `422` (fallo de conexión), `503`.
+
+#### POST /pisos/api/admin/backups/run
+
+Lanza una copia manual. Respuesta `202`: `{ "ok": true }`. El progreso se consulta con `GET /status` o `GET /backups`. Errores: `409` si ya hay una operación en curso, `503`.
+
+#### POST /pisos/api/admin/backups/restore
+
+Restaura una copia del destino actual. Cuerpo: `{ "backup": "room-rental-AAAA-MM-DD-HHMMSS" }`.
+
+Respuesta `202`: `{ "ok": true }`. La operación es asíncrona: descarga y verifica la copia, guarda un volcado de seguridad, detiene `room-rental`, restaura PostgreSQL y las fotos, arranca la aplicación y deja el resultado en `state.lastRestore`. Durante la restauración la web deja de responder unos segundos y el panel reintenta automáticamente.
+
+Errores: `400` (nombre inválido), `409` (operación en curso), `503` (agente no disponible). Una restauración fallida deja `state.lastRestore.ok` a `false`; el agente intenta revertir la base de datos y las fotos al estado previo.
+
 ## Ejemplos con curl
 
 ```bash
@@ -338,6 +442,22 @@ curl -s -X PATCH http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid>/photos \
 curl -s -X POST http://127.0.0.1:3005/pisos/api/leads \
   -H 'Content-Type: application/json' \
   -d '{"room_id":"<uuid>","full_name":"Ana García","email":"ana@example.com","phone":"600123456","desired_move_in_date":"2027-01-15"}'
+
+# Ver el estado y las copias de seguridad
+curl -s http://127.0.0.1:3005/pisos/api/admin/backups -H "Authorization: Bearer $TOKEN"
+
+# Configurar copia semanal los viernes a las 04:15 en otra máquina
+curl -s -X PUT http://127.0.0.1:3005/pisos/api/admin/backups \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"schedule":{"enabled":true,"frequency":"weekly","time":"04:15","weekday":5,"day_of_month":1},"retention":14,"destination":{"host":"backup.example.com","port":22,"user":"copias","password":"contraseña","remote_dir":"/srv/copias/pisos"}}'
+
+# Lanzar una copia manual y restaurarla (la restauración reinicia la web)
+curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/backups/run -H "Authorization: Bearer $TOKEN"
+curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/backups/restore \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"backup":"room-rental-20261229-122206"}'
 ```
 
 > La cookie de sesión es `Secure` en producción. Contra `http://127.0.0.1:3005` conviene usar el token `Bearer`; la cookie se envía sola cuando la aplicación se abre por HTTPS.

@@ -81,8 +81,9 @@ deploy/
   nginx-include.mjs              Inserta el include en el server existente
   room-rental-cert.sh            Renovación del certificado de Tailscale
   room-rental-cert.service/.timer  Timer diario de renovación
-  room-rental-backup.sh          Copia diaria de PostgreSQL y de las fotos subidas
-  room-rental-backup.service/.timer  Timer diario del backup (03:30)
+  room-rental-backup-agent.cjs   Agente de copias y restauración (systemd)
+  room-rental-backup-schedule.cjs  Horarios, frecuencias y validación
+  room-rental-backup-agent.service  Servicio del agente de copias
 docs/API.md                      Endpoints de la API
 public/images/
   properties/<piso>/             Fotos y plano de cada piso
@@ -194,6 +195,7 @@ Los datos ya existentes se editan desde el panel (`/pisos/admin/rooms`). Cambiar
 - `/pisos/admin/dashboard`: pisos, habitaciones totales, disponibles y solicitudes pendientes.
 - `/pisos/admin/rooms`: alta, baja, deshabilitado y edición de pisos y habitaciones. Con **Nuevo piso** se crea un piso (después se le añaden habitaciones y fotos) y con **Nueva habitación** se añade una habitación a un piso. Cada piso permite cambiar título, dirección, ciudad, código postal, descripción, servicios y normas, además de sus fotos. Cada habitación permite cambiar nombre, descripción, precio mensual, superficie, características, disponibilidad, fecha `Disponible desde` y fotos.
 - `/pisos/admin/leads`: solicitudes con filtro por estado y desplegable para pasarlas a Pendiente, Contactada o Descartada.
+- `/pisos/admin/backups`: copias de seguridad. Permite configurar el destino (en el propio servidor o en otra máquina por SSH, con sus credenciales), la hora, la frecuencia (diaria, semanal o mensual), el número de copias a conservar, probar la conexión, lanzar una copia, ver las copias disponibles y restaurarlas. Ver [Copias de seguridad](#copias-de-seguridad).
 
 ### Alta, baja y deshabilitado
 
@@ -235,7 +237,7 @@ storage/uploads/                          fotos subidas desde el panel (nombre U
 
 Las rutas se guardan en `photos` de cada piso y habitación. La primera es la portada: en la home se usa la del piso. Las fotos subidas se sirven mediante la ruta `/pisos/uploads/[file]` y `next/image` las entrega optimizadas en WebP con carga diferida.
 
-`storage/uploads` debe ser escribible por el usuario `roomrental`. `deploy/setup.sh` crea la carpeta con los permisos correctos y `deploy/room-rental.service` la incluye en `ReadWritePaths`. El backup diario incluye esta carpeta además de PostgreSQL (ver [Copias de seguridad](#copias-de-seguridad)).
+`storage/uploads` debe ser escribible por el usuario `roomrental`. `deploy/setup.sh` crea la carpeta con los permisos correctos y `deploy/room-rental.service` la incluye en `ReadWritePaths`. Las copias de seguridad incluyen esta carpeta además de PostgreSQL (ver [Copias de seguridad](#copias-de-seguridad)).
 
 ## API
 
@@ -312,7 +314,7 @@ El argumento de URL del repositorio solo es necesario si la carpeta `/var/www/ro
 7. Obtiene el nombre de la máquina en Tailscale con `tailscale status --json`. Si el certificado TLS existente `/etc/ssl/tailscale/<hostname>.crt` y `.key` falta o caduca en menos de 30 días, lo solicita con `tailscale cert`; si ya es válido, lo reutiliza. En este servidor ya existe un certificado válido para el hostname, compartido con WordPress.
 8. Instala `/etc/nginx/snippets/room-rental-locations.conf` con los `location` de `/pisos`. Si encuentra un `server` HTTPS para el hostname, le inserta el `include` (de forma idempotente y con copia de seguridad); si no existe, crea un `server` propio. Valida con `nginx -t` y recarga NGINX. El resto de sitios de NGINX no se toca.
 9. Instala y activa el timer `room-rental-cert.timer`, que comprueba cada día el certificado y lo renueva con `tailscale cert` cuando le quedan menos de 30 días.
-10. Instala el backup diario (`room-rental-backup.timer`, `room-rental-backup.service` y `/usr/local/sbin/room-rental-backup`), crea `/var/backups/room-rental` y lanza una primera copia de seguridad para comprobar que funciona.
+10. Instala y arranca el agente de copias (`room-rental-backup-agent.service`, `/usr/local/sbin/room-rental-backup-agent.cjs` y su módulo de planificación), crea `/etc/room-rental-backup` con un token y la configuración por defecto (copia diaria a las 03:30, 30 copias, destino local), añade `BACKUP_AGENT_TOKEN` al `.env` de la aplicación, retira el antiguo timer `room-rental-backup.timer` si existía y comprueba que el agente responde en `127.0.0.1:3010`.
 
 Al terminar verás la URL pública y cómo consultar la contraseña inicial del administrador:
 
@@ -421,13 +423,9 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`. Las sesiones abi
 
 ### Copias de seguridad
 
-`setup.sh` instala un backup automático diario de toda la información de la base de datos y de las fotos subidas. No hay que hacer nada más para activarlo.
+El panel **Copias** (`/pisos/admin/backups`) gestiona las copias de la base de datos y de las fotos subidas, su programación, el destino (incluida otra máquina por SSH) y la restauración. `setup.sh` instala el agente que lo hace posible; no hay que editar archivos a mano.
 
-- Script: `/usr/local/sbin/room-rental-backup` (copia de `deploy/room-rental-backup.sh`).
-- Timer: `room-rental-backup.timer`, todos los días a las **03:30** (hora del servidor) con un retraso aleatorio de hasta 15 minutos. `Persistent=true` recupera la copia si el servidor estaba apagado. `setup.sh` lanza una primera copia al instalar.
-- Servicio: `room-rental-backup.service` (oneshot). Si el backup falla, systemd lo marca como fallido y el error queda en el journal.
-- Destino: `/var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/`, con carpeta `700` y archivos `600`. El script trabaja en una carpeta `.tmp-*`, verifica el resultado y la renombra al nombre final: una copia incompleta nunca aparece como válida.
-- Retención: **30 días** por defecto. Las copias más antiguas se borran automáticamente.
+#### Qué se guarda y dónde
 
 Contenido de cada copia:
 
@@ -438,92 +436,89 @@ Contenido de cada copia:
 | `manifest.json` | Fecha, host, base de datos, versión de `pg_dump`, tamaños, SHA-256 y número de fotos. |
 | `SHA256SUMS` | Sumas de comprobación de los archivos anteriores. |
 
-Antes de publicar la copia, el script comprueba el volcado con `pg_restore --list`, el archivo de fotos con `tar -tzf` y evita ejecuciones simultáneas con `flock`. No incluye `.env` (contiene secretos): guarda una copia de ese archivo por separado.
+El destino se configura en el propio panel:
 
-Lanzar una copia manualmente:
+- **Sin servidor remoto** (campo vacío): las copias se guardan en `/var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/`, en el propio servidor. Es el destino por defecto.
+- **Con servidor remoto**: se copian por **SSH/SFTP** a la máquina indicada, en la carpeta remota elegida, usando el usuario y la contraseña que se guardan en el panel. El panel usa esas mismas credenciales para listar y restaurar las copias.
+
+En ambos casos la carpeta de cada copia es privada (`700`) y los archivos `600`; una copia se construye y verifica en una carpeta temporal y solo entonces se publica con su nombre final, así que nunca aparece una copia incompleta como válida. El `.env` no se incluye (contiene secretos): guarda una copia de ese archivo por separado. Si el destino remoto falla al subir, se conserva una copia local de emergencia en `/var/backups/room-rental` y el error queda registrado.
+
+#### Programación y retención
+
+En **Copias → Programación** se configura:
+
+- **Activar copias automáticas**: si se desmarca, solo se ejecutan las copias lanzadas a mano.
+- **Frecuencia**: cada día, cada semana (eligiendo el día de la semana) o cada mes (eligiendo el día del mes; si el mes es más corto, se hace el último día).
+- **Hora del backup**: en hora de España (`Europe/Madrid`).
+- **Copias a conservar**: número de copias que se mantienen en el destino. Tras cada copia nueva se borran las más antiguas que sobren.
+
+Si el servidor estaba apagado a la hora prevista, la copia se recupera al arrancar el agente. Valor inicial: diaria a las 03:30, 30 copias, destino local.
+
+El agente (`room-rental-backup-agent.service`) es un servicio systemd independiente que escucha solo en `127.0.0.1:3010`, con un token compartido con la aplicación. Se instala con `setup.sh`. Configuración y estado:
+
+- `/etc/room-rental-backup/config.json`: programación, retención y destino, incluida la contraseña SSH. Solo root (`600`).
+- `/etc/room-rental-backup/token`: token del agente.
+- `/var/lib/room-rental-backup/state.json`: última copia, última restauración y estado en curso.
+
+La contraseña SSH nunca se devuelve al navegador: la API solo indica si hay una guardada y, al guardar, dejarla en blanco conserva la actual. La conexión es SSH con contraseña y no se fija una huella de host concreta; usa una máquina y una red de confianza. La copia de versiones anteriores basada en `room-rental-backup.timer` se sustituye por este agente; las copias locales existentes se conservan y aparecen en la lista cuando el destino es local.
+
+#### Ejecutar, listar y restaurar desde el panel
+
+- **Ejecutar copia ahora**: lanza una copia inmediata (manual) sin esperar a la programación. El estado y el progreso se actualizan en la propia página.
+- **Probar conexión**: comprueba las credenciales y la carpeta remota sin guardar la configuración (en local comprueba que el directorio es escribible).
+- **Copias disponibles**: lista las copias del destino actual con fecha, tamaño y número de fotos.
+- **Restaurar** (en cada copia): pide confirmación y ejecuta la restauración completa:
+  1. Descarga la copia del destino y verifica `SHA256SUMS`.
+  2. Guarda un volcado de seguridad del estado actual de la base de datos.
+  3. Detiene `room-rental`, restaura la base de datos con `pg_restore --clean --if-exists --role=roomrental_user` y aplica las migraciones pendientes con `prisma migrate deploy`.
+  4. Sustituye `storage/uploads` por el contenido de la copia; las fotos anteriores se conservan en `storage/uploads.antes-restaurar-<fecha>` (puedes borrarlas cuando compruebes la restauración).
+  5. Arranca `room-rental` y comprueba que responde.
+  6. Si algo falla antes de terminar, intenta revertir la base de datos y las fotos al estado previo y vuelve a arrancar la aplicación.
+
+La web deja de responder unos segundos durante la restauración; la página del panel reintenta automáticamente y muestra el resultado al recuperar la conexión. Los cambios posteriores a la copia restaurada se pierden.
+
+También se puede ver el estado del agente y sus logs:
 
 ```bash
-sudo systemctl start room-rental-backup.service
-sudo journalctl -u room-rental-backup -n 20 --no-pager
-sudo ls -lh /var/backups/room-rental/
+systemctl status room-rental-backup-agent
+sudo journalctl -u room-rental-backup-agent -n 50 --no-pager
 ```
 
-Estado del timer:
-
-```bash
-systemctl list-timers room-rental-backup.timer
-systemctl status room-rental-backup.timer
-```
-
-Verificar una copia:
+Verificar una copia local:
 
 ```bash
 sudo bash -c 'cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS && sha256sum -c SHA256SUMS && pg_restore --list database.dump | head'
 ```
 
-#### Restaurar una copia
-
-1. Detén la aplicación.
-2. Restaura la base de datos. La carpeta de backups es privada (`700`, solo root), así que copia primero el volcado a un archivo temporal legible por `postgres`. El volcado no incluye propietarios ni privilegios, por eso los objetos se asignan al rol `roomrental_user`:
-
-   ```bash
-   sudo systemctl stop room-rental
-   sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
-   sudo chown postgres:postgres /tmp/room-rental-restore.dump
-   sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
-     --role=roomrental_user -d roomrental /tmp/room-rental-restore.dump
-   sudo rm -f /tmp/room-rental-restore.dump
-   ```
-
-3. Restaura las fotos subidas:
-
-   ```bash
-   sudo mv /var/www/room-rental/storage/uploads /var/www/room-rental/storage/uploads.antes-restaurar
-   sudo tar -xzf /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/uploads.tar.gz \
-     -C /var/www/room-rental/storage
-   sudo chown -R roomrental:roomrental /var/www/room-rental/storage/uploads
-   sudo chmod 750 /var/www/room-rental/storage/uploads
-   ```
-
-4. Arranca y comprueba:
-
-   ```bash
-   sudo systemctl start room-rental
-   sudo systemctl status room-rental
-   curl -I http://127.0.0.1:3005/pisos
-   ```
-
-Si prefieres comprobar la copia antes de tocar la base actual, restáurala en una base temporal:
+Restauración manual (si el panel no estuviera disponible). Para una copia local:
 
 ```bash
+sudo systemctl stop room-rental
 sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
 sudo chown postgres:postgres /tmp/room-rental-restore.dump
-sudo -u postgres createdb -O roomrental_user roomrental_restore
-sudo -u postgres pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore \
-  /tmp/room-rental-restore.dump
-sudo -u postgres psql -d roomrental_restore -c 'select count(*) from leads;'
-sudo -u postgres dropdb roomrental_restore
+sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
+  --role=roomrental_user -d roomrental /tmp/room-rental-restore.dump
 sudo rm -f /tmp/room-rental-restore.dump
+sudo mv /var/www/room-rental/storage/uploads /var/www/room-rental/storage/uploads.antes-restaurar
+sudo tar -xzf /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/uploads.tar.gz \
+  -C /var/www/room-rental/storage
+sudo chown -R roomrental:roomrental /var/www/room-rental/storage/uploads
+sudo chmod 750 /var/www/room-rental/storage/uploads
+sudo systemctl start room-rental
+sudo systemctl status room-rental
 ```
 
-Para cambiar la retención o el destino, crea `/etc/default/room-rental-backup` (ambas variables son opcionales):
-
-```bash
-sudo tee /etc/default/room-rental-backup >/dev/null <<'EOF'
-RETENTION_DAYS=60
-BACKUP_DIR=/var/backups/room-rental
-EOF
-```
+Si la copia está en la otra máquina, descárgala antes con `scp` o `sftp` y aplica los mismos pasos. Para probar una copia sin tocar la base actual, restáurala en una base temporal con `createdb -O roomrental_user roomrental_restore` y `pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore`.
 
 #### Copia fuera del servidor
 
-`/var/backups/room-rental` está en el mismo disco que la base de datos: protege frente a errores y borrados, pero no frente a la pérdida del servidor. Copia periódicamente esa carpeta a otro equipo o disco, por ejemplo desde tu ordenador:
+Configurar un destino remoto es la forma recomendada de tener una copia fuera del servidor: si el servidor se pierde, la copia está en la otra máquina. Si usas solo el destino local, `/var/backups/room-rental` está en el mismo disco que la base de datos y no protege frente a la pérdida del servidor; copia esa carpeta a otro equipo con regularidad, por ejemplo desde tu ordenador:
 
 ```bash
 rsync -a --delete picaderos@100.67.36.99:/var/backups/room-rental/ ./backups-pisos/
 ```
 
-También puedes montar un disco USB en el servidor o copiar a otro equipo de la tailnet. Comprueba de vez en cuando que la copia externa se puede leer con `pg_restore --list`.
+En el destino remoto, la carpeta remota se crea si no existe. Usa una cuenta SSH con acceso restringido a esa carpeta (por ejemplo, un usuario dedicado o una contraseña específica) y limita el acceso por red a la tailnet o a la IP del servidor.
 
 ### Añadir otra aplicación al mismo servidor
 
@@ -555,6 +550,8 @@ Antes de elegir un puerto, comprueba que esté libre con `ss -tlnp`.
 | El certificado no se renueva | `sudo journalctl -u room-rental-cert -n 50` y que HTTPS esté habilitado en Tailscale. |
 | `tailscale cert` falla | `tailscale status` debe estar conectado y el nombre debe ser el de la máquina. Revisa que HTTPS Certificates esté activado en la consola de Tailscale. |
 | Prisma dice que falta el cliente | Ejecuta `npm run db:generate` como `roomrental` (el script ya lo hace). |
-| El backup diario falla | `systemctl status room-rental-backup.service` y `journalctl -u room-rental-backup -n 50`; comprueba que `pg_dump` y `pg_restore` estén instalados y que quede espacio en `/var/backups/room-rental`. |
-| No aparecen copias nuevas | `systemctl list-timers room-rental-backup.timer`; debe estar habilitado y activo (lo hace `setup.sh`). Lanza una copia manual con `sudo systemctl start room-rental-backup.service`. |
-| `pg_restore` falla al restaurar | Que exista el rol `roomrental_user` y que el servicio `room-rental` esté parado; usa `--role=roomrental_user` como se indica en [Restaurar una copia](#restaurar-una-copia). |
+| El panel de copias dice que el agente no está configurado o no responde | `systemctl status room-rental-backup-agent` y `sudo journalctl -u room-rental-backup-agent -n 50`; comprueba que `BACKUP_AGENT_TOKEN` está en `/var/www/room-rental/.env` y reinicia `room-rental` y el agente. |
+| La copia falla | Mira el mensaje en **Copias → Estado** y `sudo journalctl -u room-rental-backup-agent -n 80`; comprueba que `pg_dump` y `pg_restore` estén instalados y que quede espacio en `/var/backups/room-rental` o en el destino remoto. |
+| No aparecen copias nuevas | En **Copias** revisa que las copias automáticas estén activadas, la hora (Europe/Madrid) y la próxima ejecución; `systemctl status room-rental-backup-agent` debe estar activo. Lanza una copia manual con **Ejecutar copia ahora**. |
+| No se puede conectar con el destino remoto | Revisa servidor, puerto, usuario, contraseña y carpeta remota con **Probar conexión**; que el usuario SSH tenga escritura en esa ruta y que el servidor llegue a la otra máquina. La contraseña guardada no se muestra: si cambió, escríbela de nuevo. |
+| `pg_restore` falla al restaurar | El agente intenta revertir al estado previo. Revisa `sudo journalctl -u room-rental-backup-agent -n 80`; comprueba que exista el rol `roomrental_user` y que la copia tenga `SHA256SUMS` válidas. |

@@ -87,6 +87,7 @@ export function BackupsView() {
 
   const runningRef = useRef<string | null>(null);
   const pendingRef = useRef<PendingAction>(null);
+  const stateEpoch = useRef(0);
 
   const applyConfig = useCallback((config: BackupConfigPublic) => {
     setEnabled(config.schedule.enabled);
@@ -104,8 +105,10 @@ export function BackupsView() {
   }, []);
 
   const refreshBackups = useCallback(async () => {
+    const epoch = stateEpoch.current;
     try {
       const data = await apiFetch<BackupsResponse>("/api/admin/backups");
+      if (epoch !== stateEpoch.current) return;
       setStatus(data);
       setBackups(data.backups ?? []);
       setBackupsError(data.backups_error ?? null);
@@ -117,9 +120,10 @@ export function BackupsView() {
 
   useEffect(() => {
     let active = true;
+    const epoch = stateEpoch.current;
     apiFetch<BackupsResponse>("/api/admin/backups")
       .then((data) => {
-        if (!active) return;
+        if (!active || epoch !== stateEpoch.current) return;
         setStatus(data);
         setBackups(data.backups ?? []);
         setBackupsError(data.backups_error ?? null);
@@ -147,8 +151,10 @@ export function BackupsView() {
 
   useEffect(() => {
     const interval = window.setInterval(() => {
+      const epoch = stateEpoch.current;
       apiFetch<BackupStatus>("/api/admin/backups/status")
         .then((next) => {
+          if (epoch !== stateEpoch.current) return;
           const previous = runningRef.current;
           runningRef.current = next.state.running;
           setStatus(next);
@@ -213,6 +219,7 @@ export function BackupsView() {
     event.preventDefault();
     setSaving(true);
     setNotice(null);
+    stateEpoch.current += 1;
     try {
       const result = await apiFetch<BackupStatus>("/api/admin/backups", {
         method: "PUT",
