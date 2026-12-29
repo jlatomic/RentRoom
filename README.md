@@ -458,21 +458,21 @@ systemctl status room-rental-backup.timer
 Verificar una copia:
 
 ```bash
-cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS
-sudo sha256sum -c SHA256SUMS
-sudo pg_restore --list database.dump | head
+sudo bash -c 'cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS && sha256sum -c SHA256SUMS && pg_restore --list database.dump | head'
 ```
 
 #### Restaurar una copia
 
 1. Detén la aplicación.
-2. Restaura la base de datos. El volcado no incluye propietarios ni privilegios, así que los objetos se asignan al rol `roomrental_user`:
+2. Restaura la base de datos. La carpeta de backups es privada (`700`, solo root), así que copia primero el volcado a un archivo temporal legible por `postgres`. El volcado no incluye propietarios ni privilegios, por eso los objetos se asignan al rol `roomrental_user`:
 
    ```bash
    sudo systemctl stop room-rental
+   sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
+   sudo chown postgres:postgres /tmp/room-rental-restore.dump
    sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
-     --role=roomrental_user -d roomrental \
-     /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+     --role=roomrental_user -d roomrental /tmp/room-rental-restore.dump
+   sudo rm -f /tmp/room-rental-restore.dump
    ```
 
 3. Restaura las fotos subidas:
@@ -496,11 +496,14 @@ sudo pg_restore --list database.dump | head
 Si prefieres comprobar la copia antes de tocar la base actual, restáurala en una base temporal:
 
 ```bash
+sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
+sudo chown postgres:postgres /tmp/room-rental-restore.dump
 sudo -u postgres createdb -O roomrental_user roomrental_restore
 sudo -u postgres pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore \
-  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+  /tmp/room-rental-restore.dump
 sudo -u postgres psql -d roomrental_restore -c 'select count(*) from leads;'
 sudo -u postgres dropdb roomrental_restore
+sudo rm -f /tmp/room-rental-restore.dump
 ```
 
 Para cambiar la retención o el destino, crea `/etc/default/room-rental-backup` (ambas variables son opcionales):

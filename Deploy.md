@@ -412,18 +412,18 @@ systemctl list-timers room-rental-backup.timer
 Verificar una copia:
 
 ```bash
-cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS
-sudo sha256sum -c SHA256SUMS
-sudo pg_restore --list database.dump | head
+sudo bash -c 'cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS && sha256sum -c SHA256SUMS && pg_restore --list database.dump | head'
 ```
 
 ### Restaurar una copia
 
 ```bash
 sudo systemctl stop room-rental
+sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
+sudo chown postgres:postgres /tmp/room-rental-restore.dump
 sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
-  --role=roomrental_user -d roomrental \
-  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+  --role=roomrental_user -d roomrental /tmp/room-rental-restore.dump
+sudo rm -f /tmp/room-rental-restore.dump
 sudo mv /var/www/room-rental/storage/uploads /var/www/room-rental/storage/uploads.antes-restaurar
 sudo tar -xzf /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/uploads.tar.gz \
   -C /var/www/room-rental/storage
@@ -433,14 +433,17 @@ sudo systemctl start room-rental
 sudo systemctl status room-rental
 ```
 
-El volcado no incluye propietarios ni privilegios, por eso se restaura con `--role=roomrental_user`. Para probar la copia sin tocar la base actual, restáurala en una base temporal:
+La carpeta de backups es privada (`700`, solo root), por eso el volcado se copia antes a `/tmp` con propietario `postgres`. El volcado no incluye propietarios ni privilegios, por eso se restaura con `--role=roomrental_user`. Para probar la copia sin tocar la base actual, restáurala en una base temporal:
 
 ```bash
+sudo install -m 600 /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump /tmp/room-rental-restore.dump
+sudo chown postgres:postgres /tmp/room-rental-restore.dump
 sudo -u postgres createdb -O roomrental_user roomrental_restore
 sudo -u postgres pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore \
-  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+  /tmp/room-rental-restore.dump
 sudo -u postgres psql -d roomrental_restore -c 'select count(*) from leads;'
 sudo -u postgres dropdb roomrental_restore
+sudo rm -f /tmp/room-rental-restore.dump
 ```
 
 La retención (30 días) y el destino se pueden cambiar creando `/etc/default/room-rental-backup`:
