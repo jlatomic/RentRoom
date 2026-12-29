@@ -1,0 +1,32 @@
+[Unit]
+Description=Agente de copias de seguridad de Pisos
+Documentation=file:/var/www/room-rental/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/room-rental
+ExecStart=/usr/bin/node /usr/local/sbin/room-rental-backup-agent.cjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=130
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=room-rental-backup-agent
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -95,6 +95,26 @@ fi
 chown "$APP_USER:$APP_USER" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
+log "Preparando el token del agente de copias de seguridad"
+BACKUP_CONFIG_DIR="/etc/room-rental-backup"
+BACKUP_STATE_DIR="/var/lib/room-rental-backup"
+BACKUP_DIR="/var/backups/room-rental"
+install -d -m 700 -o root -g root "$BACKUP_CONFIG_DIR" "$BACKUP_STATE_DIR" "$BACKUP_DIR"
+if [[ ! -s "$BACKUP_CONFIG_DIR/token" ]]; then
+  umask 077
+  openssl rand -hex 32 > "$BACKUP_CONFIG_DIR/token"
+  umask 022
+fi
+chmod 600 "$BACKUP_CONFIG_DIR/token"
+BACKUP_AGENT_TOKEN_VALUE="$(cat "$BACKUP_CONFIG_DIR/token")"
+if grep -q '^BACKUP_AGENT_TOKEN=' "$ENV_FILE"; then
+  sed -i "s|^BACKUP_AGENT_TOKEN=.*|BACKUP_AGENT_TOKEN=\"${BACKUP_AGENT_TOKEN_VALUE}\"|" "$ENV_FILE"
+else
+  printf '\nBACKUP_AGENT_TOKEN="%s"\n' "$BACKUP_AGENT_TOKEN_VALUE" >> "$ENV_FILE"
+fi
+chown "$APP_USER:$APP_USER" "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+
 DATABASE_URL_VALUE="$("$NODE_BIN" - "$ENV_FILE" <<'NODE'
 const fs = require("fs");
 const text = fs.readFileSync(process.argv[2], "utf8");
@@ -317,24 +337,59 @@ install -m 644 "$APP_DIR/deploy/room-rental-cert.timer" /etc/systemd/system/room
 systemctl daemon-reload
 systemctl enable --now room-rental-cert.timer
 
-log "Instalando la copia de seguridad diaria"
-BACKUP_DIR="/var/backups/room-rental"
-install -d -m 700 "$BACKUP_DIR"
-chown root:root "$BACKUP_DIR"
-install -m 755 "$APP_DIR/deploy/room-rental-backup.sh" /usr/local/sbin/room-rental-backup
-install -m 644 "$APP_DIR/deploy/room-rental-backup.service" /etc/systemd/system/room-rental-backup.service
-install -m 644 "$APP_DIR/deploy/room-rental-backup.timer" /etc/systemd/system/room-rental-backup.timer
+log "Instalando el agente de copias de seguridad"
+if [[ ! -f "$BACKUP_CONFIG_DIR/config.json" ]]; then
+  cat > "$BACKUP_CONFIG_DIR/config.json" <<'JSON'
+{
+  "schedule": {
+    "enabled": true,
+    "frequency": "daily",
+    "time": "03:30",
+    "weekday": 1,
+    "day_of_month": 1
+  },
+  "retention": 30,
+  "destination": {
+    "host": "",
+    "port": 22,
+    "user": "",
+    "password": "",
+    "remote_dir": ""
+  }
+}
+JSON
+  chmod 600 "$BACKUP_CONFIG_DIR/config.json"
+fi
+chown root:root "$BACKUP_CONFIG_DIR/config.json"
+install -m 755 "$APP_DIR/deploy/room-rental-backup-agent.cjs" /usr/local/sbin/room-rental-backup-agent.cjs
+install -m 644 "$APP_DIR/deploy/room-rental-backup-schedule.cjs" /usr/local/sbin/room-rental-backup-schedule.cjs
+install -m 644 "$APP_DIR/deploy/room-rental-backup-agent.service" /etc/systemd/system/room-rental-backup-agent.service
+systemctl disable --now room-rental-backup.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/room-rental-backup.timer /etc/systemd/system/room-rental-backup.service /usr/local/sbin/room-rental-backup
 systemctl daemon-reload
-systemctl enable --now room-rental-backup.timer
-systemctl start room-rental-backup.service
+systemctl enable room-rental-backup-agent.service
+systemctl restart room-rental-backup-agent.service
+agent_ready=0
+for _ in $(seq 1 20); do
+  if curl --fail --silent --output /dev/null "http://127.0.0.1:3010/health"; then
+    agent_ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$agent_ready" -ne 1 ]]; then
+  systemctl --no-pager --lines=30 status room-rental-backup-agent.service || true
+  die "El agente de copias no responde en 127.0.0.1:3010. Revisa: journalctl -u room-rental-backup-agent -n 50"
+fi
 
 log "Despliegue completado"
 echo "Aplicacion: https://${TS_NAME}${APP_PATH}"
 echo "Servicio: systemctl status ${SERVICE_NAME}"
 echo "Logs: journalctl -u ${SERVICE_NAME} -f"
 echo "Logs de NGINX: journalctl -u nginx -n 50"
-echo "Copias de seguridad: systemctl status room-rental-backup.timer"
-echo "Directorio de copias: ${BACKUP_DIR} (retencion de 30 dias)"
+echo "Copias de seguridad: https://${TS_NAME}${APP_PATH}/admin/backups"
+echo "Agente de copias: systemctl status room-rental-backup-agent"
+echo "Copias locales por defecto: ${BACKUP_DIR}"
 echo "Contrasena inicial del administrador:"
 echo "  grep '^ADMIN_PASSWORD=' ${ENV_FILE}"
 echo "Cambiala tras el primer acceso:"

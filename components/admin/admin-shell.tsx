@@ -11,6 +11,7 @@ const links = [
   { href: "/admin/dashboard", label: "Dashboard" },
   { href: "/admin/rooms", label: "Pisos y habitaciones" },
   { href: "/admin/leads", label: "Solicitudes" },
+  { href: "/admin/backups", label: "Copias" },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {

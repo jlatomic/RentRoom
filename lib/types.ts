@@ -95,3 +95,63 @@ export type AdminLead = {
   room_name: string;
   property_title: string;
 };
+
+export type BackupFrequency = "daily" | "weekly" | "monthly";
+
+export type BackupDestinationPublic = {
+  host: string;
+  port: number;
+  user: string;
+  remote_dir: string;
+  password_set: boolean;
+};
+
+export type BackupConfigPublic = {
+  schedule: {
+    enabled: boolean;
+    frequency: BackupFrequency;
+    time: string;
+    weekday: number;
+    day_of_month: number;
+  };
+  retention: number;
+  destination: BackupDestinationPublic;
+};
+
+export type BackupRunResult = {
+  at: string;
+  ok: boolean;
+  message: string;
+  backup?: string | null;
+  trigger?: string;
+};
+
+export type BackupState = {
+  running: "backup" | "restore" | null;
+  progress: string;
+  lastBackup: BackupRunResult | null;
+  lastRestore: BackupRunResult | null;
+};
+
+export type BackupStatus = {
+  config: BackupConfigPublic;
+  state: BackupState;
+  next_run_at: string | null;
+  timezone: string;
+  mode: "local" | "remote";
+  storage: string;
+  server_time: string;
+};
+
+export type BackupEntry = {
+  name: string;
+  created_at: string | null;
+  size_bytes: number;
+  uploaded_files: number;
+  source: "local" | "remote";
+};
+
+export type BackupList = {
+  backups: BackupEntry[];
+  error?: string;
+};
