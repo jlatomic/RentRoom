@@ -86,6 +86,7 @@ sudo bash /var/www/room-rental/deploy/setup.sh
 11. Obtiene el nombre Tailscale y reutiliza el certificado TLS `/etc/ssl/tailscale/<hostname>.crt` y `.key` si es válido; si no, lo solicita con `tailscale cert`. En este servidor el certificado existente es válido hasta marzo de 2027 y es el mismo que usa WordPress.
 12. Instala `/etc/nginx/snippets/room-rental-locations.conf`. Si ya existe un `server` 443 para el hostname, le inserta el `include` (con copia de seguridad e idempotencia); si no, crea `/etc/nginx/sites-available/room-rental.conf`. Valida con `nginx -t` y recarga NGINX.
 13. Instala y activa el timer diario `room-rental-cert.timer` para renovar el certificado.
+14. Instala el backup diario (`room-rental-backup.timer`, `room-rental-backup.service` y `/usr/local/sbin/room-rental-backup`), crea `/var/backups/room-rental` y lanza una primera copia para comprobar que funciona.
 
 Al terminar verás la URL pública y dónde consultar la contraseña inicial del administrador:
 
@@ -202,6 +203,20 @@ En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `pri
    ```
 
    El timer comprueba cada día el certificado; si le quedan menos de 30 días, lo renueva con `tailscale cert` y recarga NGINX. Al usar la misma ruta de certificado, también mantiene al día el TLS de WordPress.
+
+6. Instala el backup diario:
+
+   ```bash
+   sudo install -d -m 700 /var/backups/room-rental
+   sudo install -m 755 deploy/room-rental-backup.sh /usr/local/sbin/room-rental-backup
+   sudo install -m 644 deploy/room-rental-backup.service /etc/systemd/system/room-rental-backup.service
+   sudo install -m 644 deploy/room-rental-backup.timer /etc/systemd/system/room-rental-backup.timer
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now room-rental-backup.timer
+   sudo systemctl start room-rental-backup.service
+   ```
+
+   El timer lanza la copia todos los días a las 03:30 (con hasta 15 minutos de retraso aleatorio) y `Persistent=true` recupera la ejecución si el servidor estaba apagado. El detalle del sistema está en la sección [Copias de seguridad](#copias-de-seguridad).
 
 Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/`; la raíz redirige allí.
 
@@ -374,23 +389,78 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`.
 
 ## Copias de seguridad
 
-Los datos (pisos, habitaciones, solicitudes) están en PostgreSQL:
+`setup.sh` deja instalado y activo un backup automático diario de la base de datos y de las fotos subidas. La copia se guarda en `/var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/` y contiene:
+
+| Archivo | Contenido |
+| --- | --- |
+| `database.dump` | Volcado completo de PostgreSQL (`pg_dump --format=custom --no-owner --no-privileges`): pisos, habitaciones, rutas de fotos, solicitudes, administradores y migraciones. |
+| `uploads.tar.gz` | Fotos subidas desde el panel (`/var/www/room-rental/storage/uploads`). |
+| `manifest.json` | Fecha, host, base de datos, versión de `pg_dump`, tamaños, SHA-256 y número de fotos. |
+| `SHA256SUMS` | Sumas de comprobación de los archivos. |
+
+El script (`/usr/local/sbin/room-rental-backup`) verifica el volcado con `pg_restore --list` y el tar con `tar -tzf` antes de publicar la copia, usa `flock` para evitar ejecuciones simultáneas y aplica una retención de **30 días**. El `.env` no se incluye (contiene secretos); guárdalo aparte.
+
+Lanzar una copia manualmente y ver el resultado:
 
 ```bash
-sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
+sudo systemctl start room-rental-backup.service
+sudo journalctl -u room-rental-backup -n 20 --no-pager
+sudo ls -lh /var/backups/room-rental/
+systemctl list-timers room-rental-backup.timer
 ```
 
-Copia completa:
+Verificar una copia:
 
 ```bash
-sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
+cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS
+sudo sha256sum -c SHA256SUMS
+sudo pg_restore --list database.dump | head
 ```
 
-Los pisos y habitaciones editados están en PostgreSQL. Las fotos subidas desde el panel están en `storage/uploads`:
+### Restaurar una copia
 
 ```bash
-sudo tar -C /var/www/room-rental -czf storage-uploads-$(date +%F).tar.gz storage/uploads
+sudo systemctl stop room-rental
+sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
+  --role=roomrental_user -d roomrental \
+  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+sudo mv /var/www/room-rental/storage/uploads /var/www/room-rental/storage/uploads.antes-restaurar
+sudo tar -xzf /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/uploads.tar.gz \
+  -C /var/www/room-rental/storage
+sudo chown -R roomrental:roomrental /var/www/room-rental/storage/uploads
+sudo chmod 750 /var/www/room-rental/storage/uploads
+sudo systemctl start room-rental
+sudo systemctl status room-rental
 ```
+
+El volcado no incluye propietarios ni privilegios, por eso se restaura con `--role=roomrental_user`. Para probar la copia sin tocar la base actual, restáurala en una base temporal:
+
+```bash
+sudo -u postgres createdb -O roomrental_user roomrental_restore
+sudo -u postgres pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore \
+  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+sudo -u postgres psql -d roomrental_restore -c 'select count(*) from leads;'
+sudo -u postgres dropdb roomrental_restore
+```
+
+La retención (30 días) y el destino se pueden cambiar creando `/etc/default/room-rental-backup`:
+
+```bash
+sudo tee /etc/default/room-rental-backup >/dev/null <<'EOF'
+RETENTION_DAYS=60
+BACKUP_DIR=/var/backups/room-rental
+EOF
+```
+
+### Copia fuera del servidor
+
+`/var/backups/room-rental` está en el mismo disco que PostgreSQL. Para proteger los datos frente a la pérdida del servidor, copia esa carpeta a otro equipo o disco con regularidad, por ejemplo desde tu ordenador:
+
+```bash
+rsync -a --delete picaderos@100.67.36.99:/var/backups/room-rental/ ./backups-pisos/
+```
+
+También puedes montar un disco USB en el servidor o usar otro equipo de la tailnet. Comprueba de vez en cuando que la copia externa se puede leer con `pg_restore --list`.
 
 ## Si algo falla
 
@@ -404,3 +474,6 @@ sudo tar -C /var/www/room-rental -czf storage-uploads-$(date +%F).tar.gz storage
 | `nginx -t` falla | Revisa el error que muestra; `setup.sh` restaura la configuración anterior si la nueva no valida |
 | Prisma dice que falta el cliente | Ejecuta `npm run db:generate` como `roomrental`; el script ya lo hace |
 | El certificado no se renueva | `sudo journalctl -u room-rental-cert -n 50`; comprueba que Tailscale esté conectado y HTTPS habilitado en la tailnet |
+| El backup diario falla | `systemctl status room-rental-backup.service` y `sudo journalctl -u room-rental-backup -n 50`; revisa que `pg_dump` y `pg_restore` estén instalados y que quede espacio en `/var/backups/room-rental` |
+| No aparecen copias nuevas | `systemctl list-timers room-rental-backup.timer`; lanza una manual con `sudo systemctl start room-rental-backup.service` |
+| `pg_restore` falla al restaurar | Que exista el rol `roomrental_user` y que el servicio esté parado; usa `--role=roomrental_user` |

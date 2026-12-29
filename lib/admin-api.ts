@@ -29,7 +29,7 @@ export class ApiError extends Error {
 type ApiBody = { error?: string; fields?: Record<string, string> };
 
 type FetchOptions = {
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
 };
 

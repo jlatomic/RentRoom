@@ -23,6 +23,7 @@ model Property {
   common_amenities String[]
   photos           String[]
   house_rules      String   @db.Text
+  is_active        Boolean  @default(true)
   created_at       DateTime @default(now())
 
   rooms Room[]
@@ -41,6 +42,7 @@ model Room {
   features      String[]
   is_available  Boolean  @default(true)
   available_from DateTime? @db.Date
+  is_active     Boolean  @default(true)
   photos        String[]
   created_at    DateTime @default(now())
 

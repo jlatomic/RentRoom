@@ -1,6 +1,6 @@
 # Pisos · Habitaciones en alquiler
 
-Aplicación web para un propietario particular: una zona pública con los pisos y sus habitaciones, un formulario de solicitud de información por habitación y un panel de administración para editar pisos y habitaciones, gestionar fotografías, precios, fechas de disponibilidad y solicitudes.
+Aplicación web para un propietario particular: una zona pública con los pisos y sus habitaciones, un formulario de solicitud de información por habitación y un panel de administración para dar de alta y de baja pisos y habitaciones, deshabilitarlos, editar sus datos, gestionar fotografías, precios, fechas de disponibilidad y solicitudes.
 
 ## Índice
 
@@ -14,6 +14,7 @@ Aplicación web para un propietario particular: una zona pública con los pisos 
 - [API](#api)
 - [Despliegue en Ubuntu 24](#despliegue-en-ubuntu-24)
 - [Actualizaciones y mantenimiento](#actualizaciones-y-mantenimiento)
+- [Copias de seguridad](#copias-de-seguridad)
 - [Solución de problemas](#solución-de-problemas)
 
 ## Stack
@@ -39,7 +40,7 @@ app/
   admin/
     (auth)/login/page.tsx        Login
     (panel)/dashboard/           Métricas
-    (panel)/rooms/               Edición de pisos, habitaciones y fotos
+    (panel)/rooms/               Alta, baja y edición de pisos, habitaciones y fotos
     (panel)/leads/               Solicitudes
   uploads/[file]/route.ts        Sirve las fotos subidas desde el panel
   api/
@@ -48,8 +49,10 @@ app/
     rooms/[id]/availability      PATCH
     leads/[id]/status            PATCH
     admin/stats, admin/rooms, admin/leads
-    admin/rooms/[id]             PATCH
-    admin/properties/[id]        PATCH
+    admin/properties             POST (crear piso)
+    admin/properties/[id]        PATCH y DELETE
+    admin/rooms                  POST (crear habitación)
+    admin/rooms/[id]             PATCH y DELETE
     admin/rooms/[id]/photos      POST y PATCH
     admin/properties/[id]/photos POST y PATCH
   error.tsx, not-found.tsx, robots.ts, icon.svg
@@ -78,6 +81,8 @@ deploy/
   nginx-include.mjs              Inserta el include en el server existente
   room-rental-cert.sh            Renovación del certificado de Tailscale
   room-rental-cert.service/.timer  Timer diario de renovación
+  room-rental-backup.sh          Copia diaria de PostgreSQL y de las fotos subidas
+  room-rental-backup.service/.timer  Timer diario del backup (03:30)
 docs/API.md                      Endpoints de la API
 public/images/
   properties/<piso>/             Fotos y plano de cada piso
@@ -187,8 +192,17 @@ Los datos ya existentes se editan desde el panel (`/pisos/admin/rooms`). Cambiar
 
 - `/pisos/admin/login`: email y contraseña. El middleware (`proxy.ts`) valida el JWT en cada petición a `/pisos/admin/**` y redirige aquí si es inválido o ha caducado (la sesión dura 8 horas).
 - `/pisos/admin/dashboard`: pisos, habitaciones totales, disponibles y solicitudes pendientes.
-- `/pisos/admin/rooms`: edición de pisos y habitaciones. Cada piso permite cambiar título, dirección, ciudad, código postal, descripción, servicios y normas, además de sus fotos. Cada habitación permite cambiar nombre, descripción, precio mensual, superficie, características, disponibilidad, fecha `Disponible desde` y fotos.
+- `/pisos/admin/rooms`: alta, baja, deshabilitado y edición de pisos y habitaciones. Con **Nuevo piso** se crea un piso (después se le añaden habitaciones y fotos) y con **Nueva habitación** se añade una habitación a un piso. Cada piso permite cambiar título, dirección, ciudad, código postal, descripción, servicios y normas, además de sus fotos. Cada habitación permite cambiar nombre, descripción, precio mensual, superficie, características, disponibilidad, fecha `Disponible desde` y fotos.
 - `/pisos/admin/leads`: solicitudes con filtro por estado y desplegable para pasarlas a Pendiente, Contactada o Descartada.
+
+### Alta, baja y deshabilitado
+
+- **Nuevo piso** crea el piso con los datos básicos y lo muestra en la web si está marcado **Visible en la web**.
+- **Nueva habitación** crea la habitación dentro de un piso. El nombre, precio y superficie son obligatorios.
+- El check **Visible en la web** de cada piso y de cada habitación es el que permite *deshabilitarlos* sin borrar datos. Un piso deshabilitado oculta también todas sus habitaciones. Una habitación deshabilitada no aparece en la home, ni en la ficha del piso, ni admite solicitudes.
+- **Eliminar piso** y **Eliminar habitación** borran el registro y las fotos subidas asociadas. Si el piso o la habitación tienen solicitudes (`Lead`), la API responde `409` y el panel pide deshabilitar en su lugar: así no se pierde el historial de solicitudes.
+- Al eliminar un piso se eliminan en cascada sus habitaciones (solo si ninguna tiene solicitudes).
+- La web pública filtra siempre por `is_active`: la home solo lista pisos y habitaciones activos, la ficha del piso devuelve `404` si el piso está deshabilitado y `POST /pisos/api/leads` rechaza habitaciones o pisos deshabilitados.
 
 ### Fotos y foto de portada
 
@@ -221,7 +235,7 @@ storage/uploads/                          fotos subidas desde el panel (nombre U
 
 Las rutas se guardan en `photos` de cada piso y habitación. La primera es la portada: en la home se usa la del piso. Las fotos subidas se sirven mediante la ruta `/pisos/uploads/[file]` y `next/image` las entrega optimizadas en WebP con carga diferida.
 
-`storage/uploads` debe ser escribible por el usuario `roomrental`. `deploy/setup.sh` crea la carpeta con los permisos correctos y `deploy/room-rental.service` la incluye en `ReadWritePaths`. Para copias de seguridad, incluye también esta carpeta además de PostgreSQL.
+`storage/uploads` debe ser escribible por el usuario `roomrental`. `deploy/setup.sh` crea la carpeta con los permisos correctos y `deploy/room-rental.service` la incluye en `ReadWritePaths`. El backup diario incluye esta carpeta además de PostgreSQL (ver [Copias de seguridad](#copias-de-seguridad)).
 
 ## API
 
@@ -298,6 +312,7 @@ El argumento de URL del repositorio solo es necesario si la carpeta `/var/www/ro
 7. Obtiene el nombre de la máquina en Tailscale con `tailscale status --json`. Si el certificado TLS existente `/etc/ssl/tailscale/<hostname>.crt` y `.key` falta o caduca en menos de 30 días, lo solicita con `tailscale cert`; si ya es válido, lo reutiliza. En este servidor ya existe un certificado válido para el hostname, compartido con WordPress.
 8. Instala `/etc/nginx/snippets/room-rental-locations.conf` con los `location` de `/pisos`. Si encuentra un `server` HTTPS para el hostname, le inserta el `include` (de forma idempotente y con copia de seguridad); si no existe, crea un `server` propio. Valida con `nginx -t` y recarga NGINX. El resto de sitios de NGINX no se toca.
 9. Instala y activa el timer `room-rental-cert.timer`, que comprueba cada día el certificado y lo renueva con `tailscale cert` cuando le quedan menos de 30 días.
+10. Instala el backup diario (`room-rental-backup.timer`, `room-rental-backup.service` y `/usr/local/sbin/room-rental-backup`), crea `/var/backups/room-rental` y lanza una primera copia de seguridad para comprobar que funciona.
 
 Al terminar verás la URL pública y cómo consultar la contraseña inicial del administrador:
 
@@ -406,23 +421,106 @@ Mínimo 12 caracteres. Usa el email de `ADMIN_EMAIL` de `.env`. Las sesiones abi
 
 ### Copias de seguridad
 
-Los datos (pisos, habitaciones, solicitudes) están en PostgreSQL:
+`setup.sh` instala un backup automático diario de toda la información de la base de datos y de las fotos subidas. No hay que hacer nada más para activarlo.
+
+- Script: `/usr/local/sbin/room-rental-backup` (copia de `deploy/room-rental-backup.sh`).
+- Timer: `room-rental-backup.timer`, todos los días a las **03:30** (hora del servidor) con un retraso aleatorio de hasta 15 minutos. `Persistent=true` recupera la copia si el servidor estaba apagado. `setup.sh` lanza una primera copia al instalar.
+- Servicio: `room-rental-backup.service` (oneshot). Si el backup falla, systemd lo marca como fallido y el error queda en el journal.
+- Destino: `/var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/`, con carpeta `700` y archivos `600`. El script trabaja en una carpeta `.tmp-*`, verifica el resultado y la renombra al nombre final: una copia incompleta nunca aparece como válida.
+- Retención: **30 días** por defecto. Las copias más antiguas se borran automáticamente.
+
+Contenido de cada copia:
+
+| Archivo | Contenido |
+| --- | --- |
+| `database.dump` | Volcado completo de PostgreSQL con `pg_dump --format=custom`: pisos, habitaciones, rutas de fotos, solicitudes, administradores y migraciones. |
+| `uploads.tar.gz` | Fotos subidas desde el panel (`storage/uploads`). Las fotos originales de `public/images` están en git. |
+| `manifest.json` | Fecha, host, base de datos, versión de `pg_dump`, tamaños, SHA-256 y número de fotos. |
+| `SHA256SUMS` | Sumas de comprobación de los archivos anteriores. |
+
+Antes de publicar la copia, el script comprueba el volcado con `pg_restore --list`, el archivo de fotos con `tar -tzf` y evita ejecuciones simultáneas con `flock`. No incluye `.env` (contiene secretos): guarda una copia de ese archivo por separado.
+
+Lanzar una copia manualmente:
 
 ```bash
-sudo -u postgres pg_dump --data-only roomrental > solicitudes.sql
+sudo systemctl start room-rental-backup.service
+sudo journalctl -u room-rental-backup -n 20 --no-pager
+sudo ls -lh /var/backups/room-rental/
 ```
 
-Una copia completa de la base de datos:
+Estado del timer:
 
 ```bash
-sudo -u postgres pg_dump roomrental > roomrental-$(date +%F).sql
+systemctl list-timers room-rental-backup.timer
+systemctl status room-rental-backup.timer
 ```
 
-Los datos de pisos y habitaciones ya editados están en PostgreSQL. Las fotos subidas desde el panel están en `storage/uploads`; incluye esa carpeta en las copias de seguridad:
+Verificar una copia:
 
 ```bash
-sudo tar -C /var/www/room-rental -czf storage-uploads-$(date +%F).tar.gz storage/uploads
+cd /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS
+sudo sha256sum -c SHA256SUMS
+sudo pg_restore --list database.dump | head
 ```
+
+#### Restaurar una copia
+
+1. Detén la aplicación.
+2. Restaura la base de datos. El volcado no incluye propietarios ni privilegios, así que los objetos se asignan al rol `roomrental_user`:
+
+   ```bash
+   sudo systemctl stop room-rental
+   sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
+     --role=roomrental_user -d roomrental \
+     /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+   ```
+
+3. Restaura las fotos subidas:
+
+   ```bash
+   sudo mv /var/www/room-rental/storage/uploads /var/www/room-rental/storage/uploads.antes-restaurar
+   sudo tar -xzf /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/uploads.tar.gz \
+     -C /var/www/room-rental/storage
+   sudo chown -R roomrental:roomrental /var/www/room-rental/storage/uploads
+   sudo chmod 750 /var/www/room-rental/storage/uploads
+   ```
+
+4. Arranca y comprueba:
+
+   ```bash
+   sudo systemctl start room-rental
+   sudo systemctl status room-rental
+   curl -I http://127.0.0.1:3005/pisos
+   ```
+
+Si prefieres comprobar la copia antes de tocar la base actual, restáurala en una base temporal:
+
+```bash
+sudo -u postgres createdb -O roomrental_user roomrental_restore
+sudo -u postgres pg_restore --no-owner --no-privileges --role=roomrental_user -d roomrental_restore \
+  /var/backups/room-rental/room-rental-AAAA-MM-DD-HHMMSS/database.dump
+sudo -u postgres psql -d roomrental_restore -c 'select count(*) from leads;'
+sudo -u postgres dropdb roomrental_restore
+```
+
+Para cambiar la retención o el destino, crea `/etc/default/room-rental-backup` (ambas variables son opcionales):
+
+```bash
+sudo tee /etc/default/room-rental-backup >/dev/null <<'EOF'
+RETENTION_DAYS=60
+BACKUP_DIR=/var/backups/room-rental
+EOF
+```
+
+#### Copia fuera del servidor
+
+`/var/backups/room-rental` está en el mismo disco que la base de datos: protege frente a errores y borrados, pero no frente a la pérdida del servidor. Copia periódicamente esa carpeta a otro equipo o disco, por ejemplo desde tu ordenador:
+
+```bash
+rsync -a --delete picaderos@100.67.36.99:/var/backups/room-rental/ ./backups-pisos/
+```
+
+También puedes montar un disco USB en el servidor o copiar a otro equipo de la tailnet. Comprueba de vez en cuando que la copia externa se puede leer con `pg_restore --list`.
 
 ### Añadir otra aplicación al mismo servidor
 
@@ -454,3 +552,6 @@ Antes de elegir un puerto, comprueba que esté libre con `ss -tlnp`.
 | El certificado no se renueva | `sudo journalctl -u room-rental-cert -n 50` y que HTTPS esté habilitado en Tailscale. |
 | `tailscale cert` falla | `tailscale status` debe estar conectado y el nombre debe ser el de la máquina. Revisa que HTTPS Certificates esté activado en la consola de Tailscale. |
 | Prisma dice que falta el cliente | Ejecuta `npm run db:generate` como `roomrental` (el script ya lo hace). |
+| El backup diario falla | `systemctl status room-rental-backup.service` y `journalctl -u room-rental-backup -n 50`; comprueba que `pg_dump` y `pg_restore` estén instalados y que quede espacio en `/var/backups/room-rental`. |
+| No aparecen copias nuevas | `systemctl list-timers room-rental-backup.timer`; debe estar habilitado y activo (lo hace `setup.sh`). Lanza una copia manual con `sudo systemctl start room-rental-backup.service`. |
+| `pg_restore` falla al restaurar | Que exista el rol `roomrental_user` y que el servicio `room-rental` esté parado; usa `--role=roomrental_user` como se indica en [Restaurar una copia](#restaurar-una-copia). |

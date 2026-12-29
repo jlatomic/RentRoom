@@ -40,6 +40,8 @@ command -v git >/dev/null || die "git no esta instalado: sudo apt install -y git
 command -v curl >/dev/null || die "curl no esta instalado: sudo apt install -y curl"
 command -v openssl >/dev/null || die "openssl no esta instalado: sudo apt install -y openssl"
 command -v psql >/dev/null || die "PostgreSQL no esta instalado: sudo apt install -y postgresql"
+command -v pg_dump >/dev/null || die "pg_dump no esta instalado: sudo apt install -y postgresql-client"
+command -v pg_restore >/dev/null || die "pg_restore no esta instalado: sudo apt install -y postgresql-client"
 command -v nginx >/dev/null || die "NGINX no esta instalado: sudo apt install -y nginx"
 command -v tailscale >/dev/null || die "Tailscale no esta instalado"
 command -v npm >/dev/null || die "npm no esta instalado"
@@ -315,11 +317,24 @@ install -m 644 "$APP_DIR/deploy/room-rental-cert.timer" /etc/systemd/system/room
 systemctl daemon-reload
 systemctl enable --now room-rental-cert.timer
 
+log "Instalando la copia de seguridad diaria"
+BACKUP_DIR="/var/backups/room-rental"
+install -d -m 700 "$BACKUP_DIR"
+chown root:root "$BACKUP_DIR"
+install -m 755 "$APP_DIR/deploy/room-rental-backup.sh" /usr/local/sbin/room-rental-backup
+install -m 644 "$APP_DIR/deploy/room-rental-backup.service" /etc/systemd/system/room-rental-backup.service
+install -m 644 "$APP_DIR/deploy/room-rental-backup.timer" /etc/systemd/system/room-rental-backup.timer
+systemctl daemon-reload
+systemctl enable --now room-rental-backup.timer
+systemctl start room-rental-backup.service
+
 log "Despliegue completado"
 echo "Aplicacion: https://${TS_NAME}${APP_PATH}"
 echo "Servicio: systemctl status ${SERVICE_NAME}"
 echo "Logs: journalctl -u ${SERVICE_NAME} -f"
 echo "Logs de NGINX: journalctl -u nginx -n 50"
+echo "Copias de seguridad: systemctl status room-rental-backup.timer"
+echo "Directorio de copias: ${BACKUP_DIR} (retencion de 30 dias)"
 echo "Contrasena inicial del administrador:"
 echo "  grep '^ADMIN_PASSWORD=' ${ENV_FILE}"
 echo "Cambiala tras el primer acceso:"

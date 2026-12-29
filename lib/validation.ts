@@ -25,6 +25,7 @@ export type PropertyInput = {
   description: string;
   common_amenities: string[];
   house_rules: string;
+  is_active: boolean;
 };
 
 export type RoomInput = {
@@ -35,7 +36,10 @@ export type RoomInput = {
   features: string[];
   is_available: boolean;
   available_from: string | null;
+  is_active: boolean;
 };
+
+export type RoomCreateInput = RoomInput & { property_id: string };
 
 export type ValidationResult<T> =
   | { ok: true; data: T }
@@ -249,6 +253,7 @@ export function parsePropertyInput(raw: unknown): ValidationResult<PropertyInput
   const postal_code = collapseSpaces(readField(raw, "postal_code"));
   const description = readField(raw, "description").trim();
   const house_rules = readField(raw, "house_rules").trim();
+  const is_active = readBoolean(raw, "is_active");
   const fields: FieldErrors = {};
 
   if (!title) fields.title = "Escribe el nombre del piso.";
@@ -258,6 +263,7 @@ export function parsePropertyInput(raw: unknown): ValidationResult<PropertyInput
   if (postal_code.length > CATALOG_LIMITS.postal_code) fields.postal_code = `El código postal no puede superar los ${CATALOG_LIMITS.postal_code} caracteres.`;
   if (description.length > CATALOG_LIMITS.description) fields.description = `La descripción no puede superar los ${CATALOG_LIMITS.description} caracteres.`;
   if (house_rules.length > CATALOG_LIMITS.house_rules) fields.house_rules = `Las normas no pueden superar los ${CATALOG_LIMITS.house_rules} caracteres.`;
+  if (is_active === null) fields.is_active = "Indica si el piso está activo.";
 
   const common_amenities = validateList(
     readList(raw, "common_amenities"),
@@ -270,7 +276,10 @@ export function parsePropertyInput(raw: unknown): ValidationResult<PropertyInput
     return { ok: false, message: "Revisa los campos marcados.", fields };
   }
 
-  return { ok: true, data: { title, address, city, postal_code, description, common_amenities, house_rules } };
+  return {
+    ok: true,
+    data: { title, address, city, postal_code, description, common_amenities, house_rules, is_active: is_active as boolean },
+  };
 }
 
 export function parseRoomInput(raw: unknown): ValidationResult<RoomInput> {
@@ -283,6 +292,7 @@ export function parseRoomInput(raw: unknown): ValidationResult<RoomInput> {
   const priceValue = readNumber(raw, "monthly_price");
   const sizeValue = readNumber(raw, "size_sqm");
   const is_available = readBoolean(raw, "is_available");
+  const is_active = readBoolean(raw, "is_active");
   const availableFromRaw = (raw as Record<string, unknown>).available_from;
   const available_from =
     typeof availableFromRaw === "string" && availableFromRaw.trim() !== ""
@@ -300,6 +310,7 @@ export function parseRoomInput(raw: unknown): ValidationResult<RoomInput> {
   if (sizeValue === null) fields.size_sqm = "Indica una superficie válida.";
   else if (!Number.isInteger(sizeValue) || sizeValue < 1 || sizeValue > 10000) fields.size_sqm = "La superficie debe ser un número entero positivo de metros cuadrados.";
   if (is_available === null) fields.is_available = "Indica si la habitación está disponible para solicitudes.";
+  if (is_active === null) fields.is_active = "Indica si la habitación está activa.";
   if (available_from === undefined) {
     fields.available_from = "La fecha de disponibilidad no es válida.";
   } else if (available_from !== null && !isValidCalendarDate(available_from)) {
@@ -322,8 +333,23 @@ export function parseRoomInput(raw: unknown): ValidationResult<RoomInput> {
       features,
       is_available: is_available as boolean,
       available_from: available_from ?? null,
+      is_active: is_active as boolean,
     },
   };
+}
+
+export function parseRoomCreateInput(raw: unknown): ValidationResult<RoomCreateInput> {
+  const property_id = readField(raw, "property_id");
+  if (!isUuid(property_id)) {
+    return {
+      ok: false,
+      message: "El piso indicado no es válido.",
+      fields: { property_id: "El piso indicado no es válido." },
+    };
+  }
+
+  const result = parseRoomInput(raw);
+  return result.ok ? { ok: true, data: { ...result.data, property_id } } : result;
 }
 
 export function parseLeadStatusUpdate(raw: unknown): { status: LeadStatus } | null {

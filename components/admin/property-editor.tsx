@@ -13,8 +13,9 @@ import type { AdminPropertyRooms } from "@/lib/types";
 type NoticeState = { tone: "success" | "error"; text: string } | null;
 
 type PropertyEditorProps = {
-  property: AdminPropertyRooms;
-  onSaved: () => void;
+  property: AdminPropertyRooms | null;
+  onSaved: (title: string, created: boolean) => void;
+  onDeleted: (title: string) => void;
   onCancel: () => void;
   onPhotosChange: (photos: string[]) => void;
 };
@@ -26,16 +27,18 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
-export function PropertyEditor({ property, onSaved, onCancel, onPhotosChange }: PropertyEditorProps) {
+export function PropertyEditor({ property, onSaved, onDeleted, onCancel, onPhotosChange }: PropertyEditorProps) {
   const id = useId();
   const fieldId = (field: string) => `${id}-${field}`;
-  const [title, setTitle] = useState(property.title);
-  const [address, setAddress] = useState(property.address);
-  const [city, setCity] = useState(property.city);
-  const [postalCode, setPostalCode] = useState(property.postal_code);
-  const [description, setDescription] = useState(property.description);
-  const [amenities, setAmenities] = useState(property.common_amenities.join("\n"));
-  const [houseRules, setHouseRules] = useState(property.house_rules);
+  const editing = property !== null;
+  const [title, setTitle] = useState(property?.title ?? "");
+  const [address, setAddress] = useState(property?.address ?? "");
+  const [city, setCity] = useState(property?.city ?? "");
+  const [postalCode, setPostalCode] = useState(property?.postal_code ?? "");
+  const [description, setDescription] = useState(property?.description ?? "");
+  const [amenities, setAmenities] = useState(property?.common_amenities.join("\n") ?? "");
+  const [houseRules, setHouseRules] = useState(property?.house_rules ?? "");
+  const [isActive, setIsActive] = useState(property?.is_active ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<NoticeState>(null);
   const [saving, setSaving] = useState(false);
@@ -56,19 +59,29 @@ export function PropertyEditor({ property, onSaved, onCancel, onPhotosChange }: 
     setErrors({});
 
     try {
-      await apiFetch<{ id: string }>(`/api/admin/properties/${property.id}`, {
-        method: "PATCH",
-        body: {
-          title,
-          address,
-          city,
-          postal_code: postalCode,
-          description,
-          common_amenities: splitList(amenities),
-          house_rules: houseRules,
-        },
-      });
-      onSaved();
+      const payload = {
+        title,
+        address,
+        city,
+        postal_code: postalCode,
+        description,
+        common_amenities: splitList(amenities),
+        house_rules: houseRules,
+        is_active: isActive,
+      };
+      if (property) {
+        await apiFetch<{ id: string }>(`/api/admin/properties/${property.id}`, {
+          method: "PATCH",
+          body: payload,
+        });
+        onSaved(title.trim(), false);
+      } else {
+        await apiFetch<{ id: string }>("/api/admin/properties", {
+          method: "POST",
+          body: payload,
+        });
+        onSaved(title.trim(), true);
+      }
     } catch (error) {
       if (error instanceof ApiError) {
         setErrors(error.fields);
@@ -81,12 +94,36 @@ export function PropertyEditor({ property, onSaved, onCancel, onPhotosChange }: 
     }
   }
 
+  async function handleDelete() {
+    if (!property || saving) return;
+    const confirmed = window.confirm(
+      `¿Eliminar el piso «${property.title}»? Se eliminarán también sus habitaciones y sus fotos. Esta acción no se puede deshacer.`,
+    );
+    if (!confirmed) return;
+    setSaving(true);
+    setNotice(null);
+    setErrors({});
+    try {
+      await apiFetch<{ id: string }>(`/api/admin/properties/${property.id}`, { method: "DELETE" });
+      onDeleted(property.title);
+    } catch (error) {
+      if (error instanceof ApiError) setErrors(error.fields);
+      setNotice({ tone: "error", text: errorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <section aria-labelledby={`${id}-title`} className="rounded-2xl border border-brand-200 bg-white p-5 shadow-sm">
       <h2 id={`${id}-title`} className="text-2xl font-semibold text-slate-900">
-        Editar piso
+        {editing ? "Editar piso" : "Nuevo piso"}
       </h2>
-      <p className="mt-1 text-slate-600">Actualiza los datos que se muestran en la ficha pública del piso.</p>
+      <p className="mt-1 text-slate-600">
+        {editing
+          ? "Actualiza los datos que se muestran en la ficha pública del piso."
+          : "Crea un piso. Después podrás añadirle habitaciones y fotos."}
+      </p>
 
       <form onSubmit={handleSubmit} noValidate className="mt-5 flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -204,26 +241,67 @@ export function PropertyEditor({ property, onSaved, onCancel, onPhotosChange }: 
           />
         </Field>
 
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <label htmlFor={fieldId("is_active")} className="flex items-start gap-3">
+            <input
+              id={fieldId("is_active")}
+              type="checkbox"
+              data-testid="property-active"
+              checked={isActive}
+              onChange={(event) => {
+                setIsActive(event.target.checked);
+                clearError("is_active");
+              }}
+              className="mt-0.5 size-5 shrink-0 accent-brand-700"
+              aria-invalid={errors.is_active ? true : undefined}
+              aria-describedby={`${fieldId("is_active")}-hint${errors.is_active ? ` ${fieldId("is_active")}-error` : ""}`}
+            />
+            <span>
+              <span className="block font-semibold text-slate-900">Visible en la web</span>
+              <span id={`${fieldId("is_active")}-hint`} className="text-slate-600">
+                Si está desmarcado, el piso y todas sus habitaciones dejarán de mostrarse a los visitantes. No se
+                borra ningún dato.
+              </span>
+            </span>
+          </label>
+          {errors.is_active ? (
+            <p id={`${fieldId("is_active")}-error`} className="mt-2 text-red-700">
+              {errors.is_active}
+            </p>
+          ) : null}
+        </div>
+
         <Notice tone={notice?.tone ?? "error"} text={notice?.text ?? ""} />
+
+        {property ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-red-800">Eliminar el piso borrará también sus habitaciones y fotos.</p>
+            <Button variant="secondary" onClick={handleDelete} disabled={saving} data-testid="property-delete">
+              Eliminar piso
+            </Button>
+          </div>
+        ) : null}
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onCancel} disabled={saving} data-testid="property-cancel">
             Cancelar
           </Button>
           <Button type="submit" disabled={saving} data-testid="property-save">
-            {saving ? "Guardando…" : "Guardar piso"}
+            {saving ? "Guardando…" : editing ? "Guardar piso" : "Crear piso"}
           </Button>
         </div>
       </form>
 
-      <div className="mt-6">
-        <PhotoManager
-          title="Fotos del piso"
-          initialPhotos={property.photos}
-          uploadPath={`/api/admin/properties/${property.id}/photos`}
-          onPhotosChange={onPhotosChange}
-        />
-      </div>
+      {property ? (
+        <div className="mt-6">
+          <PhotoManager
+            title="Fotos del piso"
+            initialPhotos={property.photos}
+            uploadPath={`/api/admin/properties/${property.id}/photos`}
+            onPhotosChange={onPhotosChange}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

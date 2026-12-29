@@ -27,7 +27,14 @@ function toRoomView(room: Room): RoomView {
 
 export const listPropertySummaries = cache(async (): Promise<PropertySummary[]> => {
   const rows = await prisma.property.findMany({
-    select: { id: true, title: true, city: true, photos: true, rooms: { select: { is_available: true } } },
+    where: { is_active: true },
+    select: {
+      id: true,
+      title: true,
+      city: true,
+      photos: true,
+      rooms: { where: { is_active: true }, select: { is_available: true } },
+    },
     orderBy: { title: "asc" },
   });
 
@@ -42,7 +49,10 @@ export const listPropertySummaries = cache(async (): Promise<PropertySummary[]> 
 });
 
 export const getPropertyDetail = cache(async (id: string): Promise<PropertyDetail | null> => {
-  const row = await prisma.property.findUnique({ where: { id }, include: { rooms: true } });
+  const row = await prisma.property.findFirst({
+    where: { id, is_active: true },
+    include: { rooms: { where: { is_active: true } } },
+  });
   if (!row) return null;
 
   const rooms = [...row.rooms].sort((a, b) => compareRoomNames(a.name, b.name)).map(toRoomView);

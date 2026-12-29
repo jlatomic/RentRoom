@@ -10,14 +10,14 @@ export async function POST(request: Request) {
 
   const room = await prisma.room.findUnique({
     where: { id: input.data.room_id },
-    select: { property_id: true, is_available: true },
+    select: { property_id: true, is_available: true, is_active: true, property: { select: { is_active: true } } },
   });
 
   if (!room) {
     return errorResponse(404, "La habitación indicada no existe.");
   }
 
-  if (!room.is_available) {
+  if (!room.is_available || !room.is_active || !room.property.is_active) {
     return errorResponse(409, "Esta habitación ya no está disponible.");
   }
 

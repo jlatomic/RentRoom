@@ -47,6 +47,8 @@ export type PropertyDetail = PropertySummary & {
 export type AdminStats = {
   total_properties: number;
   total_rooms: number;
+  active_properties: number;
+  active_rooms: number;
   available_rooms: number;
   unavailable_rooms: number;
   pending_leads: number;
@@ -62,6 +64,7 @@ export type AdminRoom = {
   size_sqm: number;
   features: string[];
   is_available: boolean;
+  is_active: boolean;
   available_from: string | null;
   photos: string[];
 };
@@ -75,6 +78,7 @@ export type AdminPropertyRooms = {
   description: string;
   common_amenities: string[];
   house_rules: string;
+  is_active: boolean;
   photos: string[];
   rooms: AdminRoom[];
 };

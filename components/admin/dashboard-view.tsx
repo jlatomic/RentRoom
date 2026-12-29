@@ -23,7 +23,7 @@ export function DashboardView() {
     return <ErrorNotice message={error ?? "No hay datos disponibles."} onRetry={reload} />;
   }
 
-  const occupancy = data.total_rooms > 0 ? Math.round((data.available_rooms / data.total_rooms) * 100) : 0;
+  const occupancy = data.active_rooms > 0 ? Math.round((data.available_rooms / data.active_rooms) * 100) : 0;
 
   return (
     <section aria-labelledby="dashboard-title" className="flex flex-col gap-6">
@@ -47,11 +47,14 @@ export function DashboardView() {
             Disponibilidad
           </h2>
           <p className="mt-2 text-slate-600">
-            {data.available_rooms} de {data.total_rooms} habitaciones disponibles ({occupancy}%).
+            {data.available_rooms} de {data.active_rooms} habitaciones activas disponibles ({occupancy}%).
+            {data.total_rooms - data.active_rooms > 0
+              ? ` ${data.total_rooms - data.active_rooms} deshabilitadas no se muestran en la web.`
+              : ""}
           </p>
           <div
             role="progressbar"
-            aria-label="Porcentaje de habitaciones disponibles"
+            aria-label="Porcentaje de habitaciones activas disponibles"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={occupancy}

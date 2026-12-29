@@ -13,9 +13,11 @@ import type { AdminRoom } from "@/lib/types";
 type NoticeState = { tone: "success" | "error"; text: string } | null;
 
 type RoomEditorProps = {
-  room: AdminRoom;
+  room: AdminRoom | null;
+  propertyId: string;
   propertyTitle: string;
-  onSaved: () => void;
+  onSaved: (name: string, created: boolean) => void;
+  onDeleted: (name: string) => void;
   onCancel: () => void;
   onPhotosChange: (photos: string[]) => void;
 };
@@ -27,16 +29,26 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
-export function RoomEditor({ room, propertyTitle, onSaved, onCancel, onPhotosChange }: RoomEditorProps) {
+export function RoomEditor({
+  room,
+  propertyId,
+  propertyTitle,
+  onSaved,
+  onDeleted,
+  onCancel,
+  onPhotosChange,
+}: RoomEditorProps) {
   const id = useId();
   const fieldId = (field: string) => `${id}-${field}`;
-  const [name, setName] = useState(room.name);
-  const [description, setDescription] = useState(room.description);
-  const [monthlyPrice, setMonthlyPrice] = useState(String(room.monthly_price));
-  const [sizeSqm, setSizeSqm] = useState(String(room.size_sqm));
-  const [features, setFeatures] = useState(room.features.join("\n"));
-  const [availableFrom, setAvailableFrom] = useState(room.available_from ?? "");
-  const [isAvailable, setIsAvailable] = useState(room.is_available);
+  const editing = room !== null;
+  const [name, setName] = useState(room?.name ?? "");
+  const [description, setDescription] = useState(room?.description ?? "");
+  const [monthlyPrice, setMonthlyPrice] = useState(room ? String(room.monthly_price) : "");
+  const [sizeSqm, setSizeSqm] = useState(room ? String(room.size_sqm) : "");
+  const [features, setFeatures] = useState(room?.features.join("\n") ?? "");
+  const [availableFrom, setAvailableFrom] = useState(room?.available_from ?? "");
+  const [isAvailable, setIsAvailable] = useState(room?.is_available ?? true);
+  const [isActive, setIsActive] = useState(room?.is_active ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<NoticeState>(null);
   const [saving, setSaving] = useState(false);
@@ -57,19 +69,29 @@ export function RoomEditor({ room, propertyTitle, onSaved, onCancel, onPhotosCha
     setErrors({});
 
     try {
-      await apiFetch<{ id: string }>(`/api/admin/rooms/${room.id}`, {
-        method: "PATCH",
-        body: {
-          name,
-          description,
-          monthly_price: monthlyPrice,
-          size_sqm: sizeSqm,
-          features: splitList(features),
-          is_available: isAvailable,
-          available_from: availableFrom || null,
-        },
-      });
-      onSaved();
+      const payload = {
+        name,
+        description,
+        monthly_price: monthlyPrice,
+        size_sqm: sizeSqm,
+        features: splitList(features),
+        is_available: isAvailable,
+        is_active: isActive,
+        available_from: availableFrom || null,
+      };
+      if (room) {
+        await apiFetch<{ id: string }>(`/api/admin/rooms/${room.id}`, {
+          method: "PATCH",
+          body: payload,
+        });
+        onSaved(name.trim(), false);
+      } else {
+        await apiFetch<{ id: string }>("/api/admin/rooms", {
+          method: "POST",
+          body: { ...payload, property_id: propertyId },
+        });
+        onSaved(name.trim(), true);
+      }
     } catch (error) {
       if (error instanceof ApiError) {
         setErrors(error.fields);
@@ -82,13 +104,33 @@ export function RoomEditor({ room, propertyTitle, onSaved, onCancel, onPhotosCha
     }
   }
 
+  async function handleDelete() {
+    if (!room || saving) return;
+    const confirmed = window.confirm(
+      `¿Eliminar la habitación «${room.name}»? Se eliminarán también sus fotos. Esta acción no se puede deshacer.`,
+    );
+    if (!confirmed) return;
+    setSaving(true);
+    setNotice(null);
+    setErrors({});
+    try {
+      await apiFetch<{ id: string }>(`/api/admin/rooms/${room.id}`, { method: "DELETE" });
+      onDeleted(room.name);
+    } catch (error) {
+      if (error instanceof ApiError) setErrors(error.fields);
+      setNotice({ tone: "error", text: errorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <section
       aria-labelledby={`${id}-title`}
       className="mt-4 rounded-2xl border border-brand-200 bg-white p-5 shadow-sm"
     >
       <h3 id={`${id}-title`} className="text-2xl font-semibold text-slate-900">
-        Editar habitación
+        {editing ? "Editar habitación" : "Nueva habitación"}
       </h3>
       <p className="mt-1 text-slate-600">{propertyTitle}</p>
 
@@ -234,26 +276,67 @@ export function RoomEditor({ room, propertyTitle, onSaved, onCancel, onPhotosCha
           ) : null}
         </div>
 
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <label htmlFor={fieldId("is_active")} className="flex items-start gap-3">
+            <input
+              id={fieldId("is_active")}
+              type="checkbox"
+              data-testid="room-active"
+              checked={isActive}
+              onChange={(event) => {
+                setIsActive(event.target.checked);
+                clearError("is_active");
+              }}
+              className="mt-0.5 size-5 shrink-0 accent-brand-700"
+              aria-invalid={errors.is_active ? true : undefined}
+              aria-describedby={`${fieldId("is_active")}-hint${errors.is_active ? ` ${fieldId("is_active")}-error` : ""}`}
+            />
+            <span>
+              <span className="block font-semibold text-slate-900">Visible en la web</span>
+              <span id={`${fieldId("is_active")}-hint`} className="text-slate-600">
+                Si está desmarcada, la habitación dejará de mostrarse a los visitantes en la web pública. No se borra
+                ningún dato.
+              </span>
+            </span>
+          </label>
+          {errors.is_active ? (
+            <p id={`${fieldId("is_active")}-error`} className="mt-2 text-red-700">
+              {errors.is_active}
+            </p>
+          ) : null}
+        </div>
+
         <Notice tone={notice?.tone ?? "error"} text={notice?.text ?? ""} />
+
+        {room ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-red-800">Eliminar la habitación borrará también sus fotos.</p>
+            <Button variant="secondary" onClick={handleDelete} disabled={saving} data-testid="room-delete">
+              Eliminar habitación
+            </Button>
+          </div>
+        ) : null}
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onCancel} disabled={saving} data-testid="room-cancel">
             Cancelar
           </Button>
           <Button type="submit" disabled={saving} data-testid="room-save">
-            {saving ? "Guardando…" : "Guardar habitación"}
+            {saving ? "Guardando…" : editing ? "Guardar habitación" : "Crear habitación"}
           </Button>
         </div>
       </form>
 
-      <div className="mt-6">
-        <PhotoManager
-          title="Fotos de la habitación"
-          initialPhotos={room.photos}
-          uploadPath={`/api/admin/rooms/${room.id}/photos`}
-          onPhotosChange={onPhotosChange}
-        />
-      </div>
+      {room ? (
+        <div className="mt-6">
+          <PhotoManager
+            title="Fotos de la habitación"
+            initialPhotos={room.photos}
+            uploadPath={`/api/admin/rooms/${room.id}/photos`}
+            onPhotosChange={onPhotosChange}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

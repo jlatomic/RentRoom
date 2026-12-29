@@ -39,7 +39,7 @@ Errores: `400` (campos inválidos, con `fields`), `401` (credenciales incorrecta
 
 ### POST /pisos/api/leads
 
-Crea una solicitud (`Lead`) con estado `PENDING` para una habitación con `is_available` a `true`. Si la habitación tiene una fecha `available_from` futura, la solicitud se admite igualmente: la fecha es informativa y la habitación sigue admitiendo personas interesadas.
+Crea una solicitud (`Lead`) con estado `PENDING` para una habitación con `is_available` a `true`. Si la habitación tiene una fecha `available_from` futura, la solicitud se admite igualmente: la fecha es informativa y la habitación sigue admitiendo personas interesadas. La habitación y su piso deben estar activos (`is_active: true`).
 
 Petición:
 
@@ -71,17 +71,18 @@ Respuesta `201`:
 { "id": "uuid", "status": "PENDING" }
 ```
 
-Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email válido." } }`, `404` (la habitación no existe), `409` (la habitación no está disponible).
+Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email válido." } }`, `404` (la habitación no existe), `409` (la habitación no está disponible o está deshabilitada, o su piso está deshabilitado).
 
 ## Administración (requieren sesión)
 
 | Ruta | Método | Descripción |
 | --- | --- | --- |
 | `/pisos/api/admin/stats` | GET | Métricas del dashboard. |
-| `/pisos/api/admin/rooms` | GET | Catálogo completo: pisos con sus habitaciones y fotos. |
+| `/pisos/api/admin/rooms` | GET / POST | Catálogo completo (incluidos pisos y habitaciones deshabilitados) o alta de una habitación. |
 | `/pisos/api/admin/leads` | GET | Solicitudes, la más reciente primero. |
-| `/pisos/api/admin/properties/[id]` | PATCH | Edita los datos de un piso. |
-| `/pisos/api/admin/rooms/[id]` | PATCH | Edita los datos de una habitación, incluida su fecha de disponibilidad. |
+| `/pisos/api/admin/properties` | POST | Crea un piso. |
+| `/pisos/api/admin/properties/[id]` | PATCH / DELETE | Edita o elimina un piso. |
+| `/pisos/api/admin/rooms/[id]` | PATCH / DELETE | Edita o elimina una habitación. |
 | `/pisos/api/admin/properties/[id]/photos` | POST / PATCH | Sube fotos o reordena/elimina las del piso. |
 | `/pisos/api/admin/rooms/[id]/photos` | POST / PATCH | Sube fotos o reordena/elimina las de la habitación. |
 | `/pisos/api/rooms/[id]/availability` | PATCH | Marca o desmarca la disponibilidad de una habitación. |
@@ -95,6 +96,8 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
 {
   "total_properties": 4,
   "total_rooms": 21,
+  "active_properties": 4,
+  "active_rooms": 21,
   "available_rooms": 10,
   "unavailable_rooms": 11,
   "pending_leads": 2,
@@ -102,6 +105,8 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
   "discarded_leads": 0
 }
 ```
+
+`total_*` cuenta todos los registros, incluidos los deshabilitados. `active_properties` y `active_rooms` cuentan los que tienen `is_active: true` (y, en el caso de las habitaciones, cuyo piso también está activo). `available_rooms` cuenta solo habitaciones disponibles, activas y de piso activo; `unavailable_rooms` es `active_rooms - available_rooms`.
 
 ### GET /pisos/api/admin/rooms
 
@@ -116,6 +121,7 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
     "description": "Piso exterior con seis habitaciones.",
     "common_amenities": ["Cocina equipada", "Lavadora"],
     "house_rules": "No fumar en el piso.",
+    "is_active": true,
     "photos": ["/images/properties/delicias-derecha/salon.jpg"],
     "rooms": [
       {
@@ -126,6 +132,7 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
         "size_sqm": 8,
         "features": ["Cama individual", "Exterior"],
         "is_available": true,
+        "is_active": true,
         "available_from": "2027-02-01",
         "photos": ["/images/rooms/delicias-derecha/habitacion-1/1.jpg"]
       }
@@ -134,9 +141,21 @@ Todas devuelven `401` con `{ "error": "No autorizado. Vuelve a iniciar sesión."
 ]
 ```
 
+### POST /pisos/api/admin/properties
+
+Crea un piso. Mismos campos que el `PATCH` de un piso; `title` es obligatorio e `is_active` también (booleano; normalmente `true`). El piso se crea sin fotos.
+
+Respuesta `201`: `{ "id": "uuid" }`. Errores: `400` con `fields`, `401`.
+
+### DELETE /pisos/api/admin/properties/[id]
+
+Elimina un piso y sus habitaciones. Si alguna solicitud (`Lead`) del piso existe, responde `409` y no borra nada: en ese caso hay que deshabilitar el piso con `PATCH` (`is_active: false`).
+
+Respuesta `200`: `{ "id": "uuid" }`. Errores: `401`, `404`, `409`.
+
 ### PATCH /pisos/api/admin/properties/[id]
 
-Actualiza los datos del piso. Campos obligatorios: `title`. Campos opcionales: `address`, `city`, `postal_code`, `description`, `common_amenities` (array de strings, máximo 30) y `house_rules`.
+Actualiza los datos del piso. Campos obligatorios: `title` e `is_active` (booleano). Campos opcionales: `address`, `city`, `postal_code`, `description`, `common_amenities` (array de strings, máximo 30) y `house_rules`.
 
 Petición:
 
@@ -148,15 +167,38 @@ Petición:
   "postal_code": "28001",
   "description": "Piso exterior con seis habitaciones.",
   "common_amenities": ["Cocina equipada", "Lavadora"],
-  "house_rules": "No fumar en el piso."
+  "house_rules": "No fumar en el piso.",
+  "is_active": true
 }
 ```
 
 Respuesta `200`: `{ "id": "uuid" }`. Errores: `400` con `fields`, `404`.
 
+Con `is_active: false` el piso y todas sus habitaciones dejan de mostrarse en la web pública y de admitir solicitudes, sin borrar ningún dato.
+
+### POST /pisos/api/admin/rooms
+
+Crea una habitación dentro de un piso. Campos: `property_id` (UUID del piso), `name`, `monthly_price`, `size_sqm`, `features` (array), `is_available`, `available_from` (`AAAA-MM-DD` o `null`) e `is_active` (booleano). La habitación se crea sin fotos.
+
+```json
+{
+  "property_id": "uuid-del-piso",
+  "name": "Habitación 8",
+  "description": "Habitación exterior.",
+  "monthly_price": 450,
+  "size_sqm": 10,
+  "features": ["Cama doble", "Exterior"],
+  "is_available": true,
+  "is_active": true,
+  "available_from": null
+}
+```
+
+Respuesta `201`: `{ "id": "uuid" }`. Errores: `400` con `fields`, `404` si el piso no existe.
+
 ### PATCH /pisos/api/admin/rooms/[id]
 
-Actualiza una habitación. Campos: `name`, `description`, `monthly_price`, `size_sqm`, `features` (array de strings, máximo 30), `is_available`, `available_from` (`AAAA-MM-DD` o `null`).
+Actualiza una habitación. Campos: `name`, `description`, `monthly_price`, `size_sqm`, `features` (array de strings, máximo 30), `is_available`, `available_from` (`AAAA-MM-DD` o `null`) e `is_active` (booleano, obligatorio).
 
 ```json
 {
@@ -166,13 +208,22 @@ Actualiza una habitación. Campos: `name`, `description`, `monthly_price`, `size
   "size_sqm": 8,
   "features": ["Cama individual", "Exterior"],
   "is_available": true,
+  "is_active": true,
   "available_from": "2027-02-01"
 }
 ```
 
 `available_from` se muestra en la web como «Disponible desde». Si la habitación tiene `is_available` a `true`, se puede solicitar aunque la fecha sea futura.
 
+Con `is_active: false` la habitación deja de mostrarse en la web pública y de admitir solicitudes, sin borrar ningún dato. El piso sigue visible con el resto de habitaciones.
+
 Respuesta `200`: `{ "id": "uuid" }`. Errores: `400` con `fields` (precio, superficie, fecha, etc.), `404`.
+
+### DELETE /pisos/api/admin/rooms/[id]
+
+Elimina una habitación y sus fotos subidas. Si la habitación tiene solicitudes (`Lead`), responde `409` y no borra nada: hay que deshabilitarla con `PATCH` (`is_active: false`).
+
+Respuesta `200`: `{ "id": "uuid" }`. Errores: `401`, `404`, `409`.
 
 ### Fotos de pisos y habitaciones
 
@@ -247,7 +298,30 @@ curl -s -X PATCH http://127.0.0.1:3005/pisos/api/rooms/<uuid>/availability \
 curl -s -X PATCH http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid> \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Habitación 1","description":"Habitación exterior.","monthly_price":430,"size_sqm":8,"features":["Exterior"],"is_available":true,"available_from":"2027-02-01"}'
+  -d '{"name":"Habitación 1","description":"Habitación exterior.","monthly_price":430,"size_sqm":8,"features":["Exterior"],"is_available":true,"is_active":true,"available_from":"2027-02-01"}'
+
+# Deshabilitar una habitación (deja de mostrarse en la web)
+curl -s -X PATCH http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid> \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Habitación 1","description":"Habitación exterior.","monthly_price":430,"size_sqm":8,"features":["Exterior"],"is_available":true,"is_active":false,"available_from":"2027-02-01"}'
+
+# Crear un piso y una habitación
+curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/properties \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Piso nuevo","address":"","city":"Madrid","postal_code":"","description":"","common_amenities":[],"house_rules":"","is_active":true}'
+
+curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/rooms \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"property_id":"<uuid-del-piso>","name":"Habitación 1","description":"","monthly_price":450,"size_sqm":10,"features":[],"is_available":true,"is_active":true,"available_from":null}'
+
+# Eliminar una habitación o un piso sin solicitudes (con solicitudes devuelve 409)
+curl -s -X DELETE http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid> \
+  -H "Authorization: Bearer $TOKEN"
+curl -s -X DELETE http://127.0.0.1:3005/pisos/api/admin/properties/<uuid> \
+  -H "Authorization: Bearer $TOKEN"
 
 # Subir una foto
 curl -s -X POST http://127.0.0.1:3005/pisos/api/admin/rooms/<uuid>/photos \
