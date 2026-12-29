@@ -365,7 +365,7 @@ El primer `curl` debe responder 200 con la aplicación; el segundo debe responde
 
 1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` muestra WordPress y que la raíz redirige a `/lilians`.
 2. Entra en un piso y pulsa **Solicitar información** en una habitación disponible; rellena el formulario. Tiene que aparecer «Hemos recibido tu solicitud. Nos pondremos en contacto contigo pronto.»
-3. Abre `/pisos/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**.
+3. Abre `/pisos/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**. No hay envío automático de emails: el administrador responde al interesado desde esa sección con el enlace de email o de teléfono.
 4. En **Pisos y habitaciones**, desmarca **Visible en la web** en una habitación o piso y recarga la home: deja de mostrarse. Vuelve a marcarlo para restaurar la visibilidad.
 5. Recarga el panel después de iniciar sesión para comprobar que la cookie mantiene la sesión.
 6. Entra en **Copias**: revisa el estado y la programación, prueba la conexión con el destino, guarda los cambios y lanza una copia con **Ejecutar copia ahora**. La restauración se prueba mejor con una copia recién creada: pulsa **Restaurar**, confirma y espera a que la web vuelva a responder; el panel muestra el resultado.

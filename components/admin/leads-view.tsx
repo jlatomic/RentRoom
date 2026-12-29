@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { ErrorNotice, LoadingBlock, Notice } from "@/components/admin/admin-state";
-import { inputClasses } from "@/components/ui/styles";
+import { buttonClasses, inputClasses } from "@/components/ui/styles";
 import { apiFetch, errorMessage, useApi } from "@/lib/admin-api";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { LEAD_STATUSES, LEAD_STATUS_LABELS, type AdminLead, type LeadStatus } from "@/lib/types";
@@ -20,6 +20,11 @@ const toneByStatus: Record<LeadStatus, "warning" | "success" | "neutral"> = {
 };
 
 const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
+
+function replyMailto(lead: AdminLead): string {
+  const subject = `Solicitud de información: ${lead.room_name} · ${lead.property_title}`;
+  return `mailto:${lead.email}?subject=${encodeURIComponent(subject)}`;
+}
 
 export function LeadsView() {
   const { data, error, loading, reload } = useApi<AdminLead[]>("/api/admin/leads");
@@ -80,6 +85,13 @@ export function LeadsView() {
         <p className="mt-2 text-slate-600">
           {leads.length} {leads.length === 1 ? "solicitud recibida" : "solicitudes recibidas"}. Cambia el estado con el
           desplegable de cada solicitud.
+        </p>
+        <p
+          data-testid="leads-email-note"
+          className="mt-3 max-w-4xl rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-700"
+        >
+          Las solicitudes se guardan en esta sección. La aplicación no envía correos automáticos: cuando lo
+          consideres, responde al interesado usando su email o su teléfono.
         </p>
       </div>
 
@@ -148,7 +160,7 @@ export function LeadsView() {
                     <div>
                       <dt className="text-slate-600">Email</dt>
                       <dd>
-                        <a href={`mailto:${lead.email}`} className="font-medium text-brand-700 underline">
+                        <a href={replyMailto(lead)} className="font-medium text-brand-700 underline">
                           {lead.email}
                         </a>
                       </dd>
@@ -177,23 +189,32 @@ export function LeadsView() {
                     </p>
                   ) : null}
 
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                    <label htmlFor={`lead-${lead.id}-status`} className="font-medium text-slate-800">
-                      Estado
-                    </label>
-                    <select
-                      id={`lead-${lead.id}-status`}
-                      value={lead.status}
-                      disabled={isPending}
-                      onChange={(event) => changeStatus(lead, event.target.value)}
-                      className={`${inputClasses} w-auto min-w-48`}
+                  <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label htmlFor={`lead-${lead.id}-status`} className="font-medium text-slate-800">
+                        Estado
+                      </label>
+                      <select
+                        id={`lead-${lead.id}-status`}
+                        value={lead.status}
+                        disabled={isPending}
+                        onChange={(event) => changeStatus(lead, event.target.value)}
+                        className={`${inputClasses} w-auto min-w-48`}
+                      >
+                        {LEAD_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {LEAD_STATUS_LABELS[status]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <a
+                      href={replyMailto(lead)}
+                      className={buttonClasses("secondary", "sm")}
+                      data-testid={`lead-reply-${lead.id}`}
                     >
-                      {LEAD_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                          {LEAD_STATUS_LABELS[status]}
-                        </option>
-                      ))}
-                    </select>
+                      Responder por email
+                    </a>
                   </div>
                 </article>
               </li>

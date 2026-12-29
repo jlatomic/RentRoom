@@ -41,6 +41,8 @@ Errores: `400` (campos inválidos, con `fields`), `401` (credenciales incorrecta
 
 Crea una solicitud (`Lead`) con estado `PENDING` para una habitación con `is_available` a `true`. Si la habitación tiene una fecha `available_from` futura, la solicitud se admite igualmente: la fecha es informativa y la habitación sigue admitiendo personas interesadas. La habitación y su piso deben estar activos (`is_active: true`).
 
+La solicitud se guarda en la base de datos y aparece en **Solicitudes** del panel. Esta ruta no envía ningún email ni notificación automática: el administrador es quien responde al interesado por email o teléfono usando los datos de la solicitud.
+
 Petición:
 
 ```json
@@ -79,7 +81,7 @@ Errores: `400` con `{ "error": "...", "fields": { "email": "Escribe un email vá
 | --- | --- | --- |
 | `/pisos/api/admin/stats` | GET | Métricas del dashboard. |
 | `/pisos/api/admin/rooms` | GET / POST | Catálogo completo (incluidos pisos y habitaciones deshabilitados) o alta de una habitación. |
-| `/pisos/api/admin/leads` | GET | Solicitudes, la más reciente primero. |
+| `/pisos/api/admin/leads` | GET | Solicitudes, la más reciente primero, con el email y el teléfono para responder manualmente. |
 | `/pisos/api/admin/properties` | POST | Crea un piso. |
 | `/pisos/api/admin/properties/[id]` | PATCH / DELETE | Edita o elimina un piso. |
 | `/pisos/api/admin/rooms/[id]` | PATCH / DELETE | Edita o elimina una habitación. |
