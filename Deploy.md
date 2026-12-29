@@ -26,7 +26,7 @@ dispositivo de la tailnet
 | Tailscale | Activo con MagicDNS y HTTPS habilitados |
 | Nombre Tailscale | `picaderos-akoya-p5206-f-c015.tailf47365.ts.net` |
 | Puerto de la app | 3005 (libre) |
-| WordPress de staging | Publicado en `/odon/`; la raíz `/` redirige allí |
+| WordPress de staging | Publicado en `/odon/`; Lilians en `/lilians` y la raíz `/` redirige a `/lilians` |
 | Pisos | Se publica en `/pisos`, con el mismo hostname y certificado |
 
 ## Qué hay que tener a mano
@@ -218,7 +218,7 @@ En producción el rol **no** necesita `CREATEDB` (solo se usa en local para `pri
 
    El timer lanza la copia todos los días a las 03:30 (con hasta 15 minutos de retraso aleatorio) y `Persistent=true` recupera la ejecución si el servidor estaba apagado. El detalle del sistema está en la sección [Copias de seguridad](#copias-de-seguridad).
 
-Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/`; la raíz redirige allí.
+Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos` desde un dispositivo conectado a Tailscale. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/`, Lilians en `/lilians` y la raíz redirige a `/lilians`.
 
 > En este servidor, WordPress se trasladó a `/odon` moviendo sus ficheros a `/var/www/wordpress/odon` y actualizando con WP-CLI las URLs de la base de datos. `setup.sh` no mueve WordPress: solo añade el `include` de `/pisos` a su `server`. Hay copias de seguridad previas al traslado en `/var/backups/wordpress/`.
 
@@ -350,11 +350,11 @@ curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
 curl -I https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/
 ```
 
-El primer `curl` debe responder 200 con la aplicación; el segundo debe responder 200 con el WordPress de staging. La raíz `/` responde con una redirección a `/odon/`. Si fallan con un error de certificado, comprueba que estás en la tailnet y que el nombre coincide con el de `tailscale status`.
+El primer `curl` debe responder 200 con la aplicación; el segundo debe responder 200 con el WordPress de staging. La raíz `/` responde con una redirección a `/lilians`. Si fallan con un error de certificado, comprueba que estás en la tailnet y que el nombre coincide con el de `tailscale status`.
 
 ## Probar el front
 
-1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` muestra WordPress y que la raíz redirige allí.
+1. Abre `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos`: la home tiene que mostrar los 4 pisos y el número de habitaciones disponibles. Comprueba también que `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` muestra WordPress y que la raíz redirige a `/lilians`.
 2. Entra en un piso y pulsa **Solicitar información** en una habitación disponible; rellena el formulario. Tiene que aparecer «Hemos recibido tu solicitud. Nos pondremos en contacto contigo pronto.»
 3. Abre `/pisos/admin/login`, inicia sesión con el email y la contraseña de `.env` y comprueba que la solicitud aparece en **Solicitudes**.
 4. En **Habitaciones**, cambia un interruptor y recarga la home: el contador se actualiza.

@@ -257,7 +257,7 @@ dispositivo de la tailnet
    (/etc/ssl/tailscale)          PostgreSQL local (5432)
 ```
 
-NGINX termina TLS en el hostname de Tailscale. El WordPress de staging se publica en `/odon` y la raíz `/` redirige allí; Pisos se publica bajo `/pisos` y NGINX solo reenvía `/pisos` y `/pisos/...` a Next.js. La aplicación sigue escuchando solo en loopback, de modo que no es accesible directamente por IP ni por red local. El tráfico de los dispositivos de la tailnet llega a NGINX a través de Tailscale y el certificado se obtiene con `tailscale cert` para el nombre de la propia máquina.
+NGINX termina TLS en el hostname de Tailscale. El WordPress de staging se publica en `/odon`, Lilians en `/lilians` (la raíz `/` redirige a `/lilians`) y Pisos se publica bajo `/pisos`; NGINX solo reenvía `/pisos` y `/pisos/...` a Next.js. La aplicación sigue escuchando solo en loopback, de modo que no es accesible directamente por IP ni por red local. El tráfico de los dispositivos de la tailnet llega a NGINX a través de Tailscale y el certificado se obtiene con `tailscale cert` para el nombre de la propia máquina.
 
 ### Requisitos del servidor
 
@@ -330,7 +330,7 @@ Abre desde un dispositivo conectado a Tailscale:
 https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/pisos
 ```
 
-Ese nombre es el de la máquina en Tailscale (`tailscale status` lo muestra). Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/` y la raíz redirige allí.
+Ese nombre es el de la máquina en Tailscale (`tailscale status` lo muestra). Tailscale solo emite certificados para el nombre de la propia máquina, así que no se puede usar un nombre inventado como `habitaciones.<tailnet>.ts.net`. El WordPress de staging está en `https://picaderos-akoya-p5206-f-c015.tailf47365.ts.net/odon/`, Lilians en `/lilians` y la raíz redirige a `/lilians`.
 
 El panel está en `https://<nombre-tailscale>/pisos/admin/login`. Todas las rutas de la aplicación (páginas, API, assets e imágenes) llevan el prefijo `/pisos`.
 
