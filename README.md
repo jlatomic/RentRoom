@@ -42,6 +42,7 @@ app/
     (panel)/dashboard/           Métricas
     (panel)/rooms/               Alta, baja y edición de pisos, habitaciones y fotos
     (panel)/leads/               Solicitudes
+    (panel)/backups/             Copias de seguridad y restauración
   uploads/[file]/route.ts        Sirve las fotos subidas desde el panel
   api/
     auth/login, auth/logout, auth/me
@@ -55,6 +56,7 @@ app/
     admin/rooms/[id]             PATCH y DELETE
     admin/rooms/[id]/photos      POST y PATCH
     admin/properties/[id]/photos POST y PATCH
+    admin/backups                GET/PUT, status, test, run y restore
   error.tsx, not-found.tsx, robots.ts, icon.svg
 components/
   public/                        Tarjetas, galería, formulario de solicitud
@@ -67,6 +69,7 @@ lib/
   admin-api.ts                   Cliente fetch del panel
   uploads.ts                     Guardado y lectura de fotos subidas
   admin-photos.ts                Altas, orden, portada y borrado de fotos
+  backup-agent.ts                Cliente del agente local de copias
 prisma/
   schema.prisma                  Property, Room, Lead, AdminUser
   seed.ts, seed-data.ts          Datos iniciales
